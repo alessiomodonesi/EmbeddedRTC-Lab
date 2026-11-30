@@ -1,0 +1,47 @@
+% Appendix removed from lab1_test.tex on 2026-11-15.
+% To restore it, paste this block just before \end{document}.
+
+\clearpage \appendix
+
+\section{Further Implementation Notes}
+
+\subsection{Alternative implementation of Exercise 2}
+\label{subsec:app-altkey}
+
+In Exercise~2 the key is decoded with a \texttt{switch} on the packed row/column bits. A shorter alternative
+was also considered: invert the four useful bits of each register to obtain only 1 bit high corresponding to
+the relative row/column, convert it to an index, and read \texttt{keypadLayout} directly.
+
+\begin{lstlisting}[language=C, caption={Alternative key decoding for Exercise 2.}, label={lst:lab1-altkey}]
+// file scope: true only when exactly one bit is set (1, 2, 4 or 8)
+static inline int one_bit(uint8_t v)
+{
+    return v && !(v & (v - 1));
+}
+
+// inside the keypad interrupt callback
+uint8_t row_inv = (~data_row) & 0x0F;
+uint8_t col_inv = (~data_col) & 0x0F;
+
+if (one_bit(row_inv) && one_bit(col_inv))
+{
+    int row_idx = (row_inv >> 1) - (row_inv >> 3);
+    int col_idx = (col_inv >> 1) - (col_inv >> 3);
+    key = keypadLayout[row_idx][col_idx];
+}
+else
+{
+    printf("Error in the key decoding\n");  // as the default case of the switch
+}
+\end{lstlisting}
+
+\noindent After the inversion exactly one bit is set, so the values $1, 2, 4$ and $8$ correspond to the
+indices $0, 1, 2$ and $3$, and $(v \gg 1) - (v \gg 3)$ converts the one-hot value into the index.
+The \texttt{else} branch plays the role of the \texttt{default} case of the \texttt{switch}, but its practical
+use is narrow, because the code runs only when the keypad interrupt fires. A completely empty reading is
+therefore unlikely; the check mainly rejects two keys pressed at the same time. For example, pressing
+\texttt{1} and \texttt{2} together keeps the row valid but sets two bits in \texttt{col\_inv}
+(\texttt{0b0011}), so without the check the formula silently returns \texttt{keypadLayout[3][1]}, that is
+\texttt{2}. Pressing \texttt{1} and \texttt{5} together sets \texttt{row\_inv} to \texttt{0b1100} and produces
+\texttt{row\_idx} equal to 5, which is outside the $4 \times 4$ matrix. We did not use this method in the
+final code because the \texttt{switch} is more explicit.
