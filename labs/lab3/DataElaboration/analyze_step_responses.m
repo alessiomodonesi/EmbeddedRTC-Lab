@@ -68,7 +68,7 @@ for k = 1:numel(files)
     plot_response(name, t, w, u, target, m1, m2);
 end
 
-fprintf('\nAnalysis complete: %d file(s). Figures left open in the MATLAB window.\n', numel(files));
+fprintf('\nAnalysis complete: %d file(s). Figures left open in the MATLAB window.\n\n', numel(files));
 
 %% ------------------------------------------------------------------------
 function m = analyze_motor(t, w, target, t_step)
