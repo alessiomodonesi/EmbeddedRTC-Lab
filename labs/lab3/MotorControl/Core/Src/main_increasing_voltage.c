@@ -274,7 +274,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     if (logger.tx_enable) {
       if (tick < N_STEPS)
         v_ref = single_step * tick; // compute the step reference ONLY during the experiment time
-      else if (tick > N_STEPS && tick < 2 * N_STEPS) {
+      else if (tick >= N_STEPS && tick < 2 * N_STEPS) {
         float M1_SIGN = -1; // reverse experiment
         float M2_SIGN = -1;
         v_ref = single_step * (tick - N_STEPS);
