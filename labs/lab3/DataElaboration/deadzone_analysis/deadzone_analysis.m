@@ -20,13 +20,13 @@ fprintf('-----------------------------------------------------------------------
 results = struct();
 
 for m = 1:2
-    % Troviamo il picco della prima rampa (dove u torna a 0 dopo i primi 15s)
+    % Find the peak of the first ramp (where u returns to 0 after the first 15 s)
     [~, idx_peak] = max(u(m, 1:round(N/2) + 100));
     
-    % Rampa 1: Forward (dall'inizio fino al picco della prima rampa)
+    % Ramp 1: Forward (from start up to the peak of the first ramp)
     idx_fwd = find(u(m, 1:idx_peak) > 0.01);
     
-    % Rampa 2: Reverse (dopo il picco della prima rampa)
+    % Ramp 2: Reverse (after the peak of the first ramp)
     idx_rev_rel = find(u(m, idx_peak+1:end) > 0.01);
     idx_rev = idx_peak + idx_rev_rel;
 
@@ -47,7 +47,7 @@ for m = 1:2
     rel_rev = strfind(moving_rev, true(1, min_samples));
     if ~isempty(rel_rev)
         k_rev = idx_rev(rel_rev(1));
-        V_start_rev = -abs(u(m, k_rev)); % negativo per indicare la direzione reverse
+        V_start_rev = -abs(u(m, k_rev)); % negative to indicate reverse direction
         t_start_rev = t(k_rev);
         w_start_rev = w(m, k_rev);
     else
@@ -65,26 +65,26 @@ for m = 1:2
         m, V_start_rev, t_start_rev, w_start_rev);
 end
 
-% --- VERIFICATION PLOTS ---
-c1 = [0.12 0.37 0.75]; % blue
-c2 = [0.84 0.15 0.16]; % red
+% Colors matching the example script
+c1 = [0.000 0.447 0.741]; % blue (Motor 1)
+c2 = [0.850 0.325 0.098]; % red/orange (Motor 2)
 
-fig = figure('Color', 'w', 'Position', [100 100 850 520]);
-theme(fig, 'light');
-sgtitle('Deadzone Identification (Minimum Movement Voltage)');
+% --- FIGURE 1: DEADZONE IDENTIFICATION ---
+figure('Name', 'Deadzone Identification', 'NumberTitle', 'off', 'Color', 'w');
 
 for m = 1:2
     % Top subplot: Angular velocity over time
     subplot(2, 2, m); hold on; grid on; box on;
-    plot(t, w(m, :), 'Color', c1, 'LineWidth', 1.3);
+    plot(t, w(m, :), 'Color', c1, 'LineWidth', 1.2);
     if ~isnan(results(m).t_fwd)
         xline(results(m).t_fwd, '--', 'Color', [0.17 0.63 0.17], 'LineWidth', 1.4, ...
             'Label', sprintf('Fwd: %.2f V', results(m).V_fwd));
     end
     if ~isnan(results(m).t_rev)
-        xline(results(m).t_rev, '--', 'Color', c2, 'LineWidth', 1.4, ...
+        xline(results(m).t_rev, '--', 'Color', [0.84 0.15 0.16], 'LineWidth', 1.4, ...
             'Label', sprintf('Rev: %.2f V', results(m).V_rev));
     end
+    xlim([t(1), t(end)]);
     ylabel(sprintf('\\omega_%d [rad/s]', m));
     title(sprintf('Motor %d - Velocity', m));
 
@@ -94,14 +94,38 @@ for m = 1:2
     [~, idx_peak] = max(u(m, 1:round(N/2) + 100));
     u_signed(idx_peak+1:end) = -u_signed(idx_peak+1:end);
     
-    plot(u_signed, w(m, :), '.', 'Color', [0.5 0.5 0.5], 'MarkerSize', 6);
+    plot(u_signed, w(m, :), '.', 'Color', [0.45 0.45 0.45], 'MarkerSize', 6);
     if ~isnan(results(m).V_fwd)
         xline(results(m).V_fwd, '--', 'Color', [0.17 0.63 0.17], 'LineWidth', 1.4);
     end
     if ~isnan(results(m).V_rev)
-        xline(results(m).V_rev, '--', 'Color', c2, 'LineWidth', 1.4);
+        xline(results(m).V_rev, '--', 'Color', [0.84 0.15 0.16], 'LineWidth', 1.4);
     end
     xlabel(sprintf('Voltage u_%d [V]', m));
     ylabel(sprintf('\\omega_%d [rad/s]', m));
     title(sprintf('Motor %d - Characteristic \\omega(u)', m));
 end
+
+% --- FIGURE 2: RAW COLLECTED DATA ---
+figure('Name', 'Raw Collected Data', 'NumberTitle', 'off', 'Color', 'w');
+
+% Top subplot: Measured encoder velocities (w1 in blue, w2 in red/orange)
+ax1 = subplot(2, 1, 1);
+hold(ax1, 'on'); grid(ax1, 'on'); box(ax1, 'on');
+plot(t, w(1, :), '-', 'Color', c1, 'LineWidth', 1.2);
+plot(t, w(2, :), '-', 'Color', c2, 'LineWidth', 1.2);
+ylabel('Speed (rad/s)');
+title('Measured Wheel Velocities');
+xlim([t(1), t(end)]);
+legend({'Motor 1 (\omega_1)', 'Motor 2 (\omega_2)'}, 'Location', 'best');
+
+% Bottom subplot: Applied motor voltages (u1 in blue, u2 in red/orange)
+ax2 = subplot(2, 1, 2);
+hold(ax2, 'on'); grid(ax2, 'on'); box(ax2, 'on');
+plot(t, u(1, :), '-', 'Color', c1, 'LineWidth', 1.2);
+plot(t, u(2, :), '--', 'Color', c2, 'LineWidth', 1.2);
+xlabel('Time (s)');
+ylabel('Voltage (V)');
+title('Applied Motor Voltages');
+xlim([t(1), t(end)]);
+legend({'Motor 1 (u_1)', 'Motor 2 (u_2)'}, 'Location', 'best');
