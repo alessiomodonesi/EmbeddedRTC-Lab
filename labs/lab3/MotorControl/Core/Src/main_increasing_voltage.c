@@ -154,11 +154,10 @@ struct datalog {
   float p2, i2;
 } data;
 
-static const float step_amps[] = { 2.0f, 3.0f, 3.84f, 5.0f, 6.0f };
 static const float final_step = 2.0f;
 static const float experiment_duration = 15.0f;
-#define N_STEPS (experiment_duration / TS) // number of steps of the experiment
-#define single_step (final_step / N_STEPS) // voltage increase per single step
+#define N_STEPS ((uint32_t)(experiment_duration / TS)) // number of steps of the experiment
+#define single_step (final_step / (float)N_STEPS) // voltage increase per single step
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
 static uint32_t tick = 0;
@@ -235,23 +234,6 @@ static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage) 
   }
 
   return duty * (float)VBATT; // return the voltage correspondant to the duty cycle
-}
-
-/* For each amplitude: T_REST at 0 V, then T_STEP at the amplitude.
-   0 V once the sequence is over. */
-static float step_reference(uint32_t ir_count) {
-  /* from seconds to ticks */
-  const uint32_t n_rest = (uint32_t)(T_REST / TS + 0.5);
-  const uint32_t n_step = (uint32_t)(T_STEP / TS + 0.5);
-  const uint32_t n_period = n_rest + n_step;
-
-  uint32_t experiment_index = ir_count / n_period;
-  if (experiment_index >= N_STEPS)
-    return 0.0f; /* experiment finished, put voltage back to 0V */
-
-  /* check if you need to set the voltage high or low in the single experiment */
-  uint32_t status = ir_count % n_period;
-  return (status >= n_rest) ? step_amps[experiment_index] : 0.0f;
 }
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
