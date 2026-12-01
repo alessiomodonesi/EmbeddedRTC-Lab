@@ -150,8 +150,8 @@ static void MX_TIM6_Init(void);
 struct datalog {
   float w1, w2; /* wheel angular speed [rad/s] */
   float u1, u2; /* applied voltage [V]         */
-  float p1, i1;
-  float p2, i2;
+  float p1, i1; /* logging of pi1 parameters*/
+  float p2, i2; /* logging of pi2 parameters*/
 } data;
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
@@ -226,7 +226,13 @@ static void updateSpeedReference(char key) {
     is_typing = false;
 
     // ----------------------------------------------------------------------------------------------------------------
-    // PROBABLY these lines we'll have to be removed at the end of the projetc
+
+
+    // NOTE: it's important to check if the exploding of the parameters (e.g. I) is solved, don't forget to check it
+    // just because during tests you had this FAIL SAFE instruction, it would be an important error on the final project
+
+
+    // PROBABLY these lines we'll have to be removed at the end of the project
     //
     // FAIL SAFE for stopping the turtlebot, it won't immediately stops BUT at least it stop
     // cuz if there are errors / bugs in the code and, for example, the integrator error it's too large
@@ -413,7 +419,6 @@ float PI1(float error) {
   float I1_pred = I1 + KI1 * error * TS;
 
   data.p1 = P;
-  data.i1 = I1;
 
   float voltage = P + I1_pred;
 
@@ -427,6 +432,8 @@ float PI1(float error) {
   } else {
     I1 += KI1 * error * TS;
   }
+
+  data.i1 = I1;
 
   voltage = P + I1;
   return voltage;
@@ -446,7 +453,6 @@ float PI2(float error) {
   float I2_pred = I2 + KI2 * error * TS;
 
   data.p2 = P;
-  data.i2 = I2;
 
   float voltage = P + I2_pred;
 
@@ -461,6 +467,8 @@ float PI2(float error) {
     I2 += KI2 * error * TS;
   }
 
+  data.i2 = I2;
+  
   voltage = P + I2;
   return voltage;
 }
