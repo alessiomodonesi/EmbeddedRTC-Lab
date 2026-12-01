@@ -1,5 +1,19 @@
 %% Closed-loop step response analysis (interactive)
-% Run this script in MATLAB from the folder containing the .mat files.
+% Run this script in MATLAB after setting the target folder below.
+
+% === CONFIGURATION: Change this folder path before running ===
+%folder_path = './forward-coast';
+folder_path = './forward-brake';
+%folder_path = './f-brake_anti-windup';
+%folder_path = './f-coast_anti-windup';
+
+% ==============================================================
+
+files = dir(fullfile(folder_path, '*.mat'));
+assert(~isempty(files), 'No .mat files found in "%s" (current dir: %s)', folder_path, pwd);
+
+fprintf('Closed-loop step response analysis (Folder: %s)\n', folder_path);
+fprintf('delay: voltage step (0 -> non-zero) -> 10%% | rise: 10%% -> 90%% | settling: +/-6%% (min +/-0.3 rad/s)\n');
 
 % Definitions
 %   delay   : time from voltage step onset (0 -> non-zero) to 10% of target
@@ -7,15 +21,10 @@
 %   settling: last time the speed leaves +/-6% of target (at least +/-0.3 rad/s)
 %   osc.    : dominant period and amplitude of the ripple after settling
 
-files = dir('*.mat');
-assert(~isempty(files), 'No .mat files found in %s', pwd);
-
-fprintf('Closed-loop step response analysis\n');
-fprintf('delay: voltage step (0 -> non-zero) -> 10%% | rise: 10%% -> 90%% | settling: +/-6%% (min +/-0.3 rad/s)\n');
-
 for k = 1:numel(files)
     name = files(k).name;
-    S = load(name);
+    filepath = fullfile(files(k).folder, name);
+    S = load(filepath);
     assert(isfield(S, 'data'), '%s has no data struct', name);
     d = S.data;
     assert(numel(d.signals) >= 2, '%s: expected speed and voltage signals', name);
