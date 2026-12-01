@@ -190,10 +190,6 @@ static void updateSpeedReference(char key)
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
-
-    /* fail safe logic */
-    reset_PI1 = true;
-    reset_PI2 = true;
     break;
 
   case '*': /* if you are not typing, set the sign to '-', otherwise reset the input */
