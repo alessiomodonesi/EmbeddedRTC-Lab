@@ -25,6 +25,8 @@ n_delay = round(tau/Ts); % delay expressed in samples (tau / Ts)
 % =========================================================================
 w_measured_awd      = zeros(1, N);
 applied_voltage_awd = zeros(1, N);
+P_log_awd           = zeros(1, N); % matches data.p1 in main.c
+I_log_awd           = zeros(1, N); % matches data.i1 in main.c
 I_awd               = 0;
 Va_hist_awd         = zeros(1, N + n_delay);
 
@@ -34,6 +36,9 @@ for k = 1:N-1
 
     P = Kp * error;
     I_pred = I_awd + Ki * error * Ts;
+
+    P_log_awd(k) = P; % data.p1 = P
+
     Va = P + I_pred;
 
     if Va > V_max
@@ -45,6 +50,8 @@ for k = 1:N-1
     else
         I_awd = I_pred;
     end
+
+    I_log_awd(k) = I_awd; % data.i1 = I1
 
     Va = P + I_awd;
 
@@ -66,6 +73,8 @@ end
 % =========================================================================
 w_measured_clamp      = zeros(1, N);
 applied_voltage_clamp = zeros(1, N);
+P_log_clamp           = zeros(1, N); % matches data.p1 in main.c
+I_log_clamp           = zeros(1, N); % matches data.i1 in main.c
 I_clamp               = 0;
 Va_hist_clamp         = zeros(1, N + n_delay);
 
@@ -76,6 +85,10 @@ for k = 1:N-1
     % standard PI without anti-windup (integrator keeps accumulating)
     P = Kp * error;
     I_clamp = I_clamp + Ki * error * Ts;
+
+    P_log_clamp(k) = P;       % data.p1 = P
+    I_log_clamp(k) = I_clamp; % data.i1 = I1
+
     Va = P + I_clamp;
 
     % only physical saturation at +-V_max
@@ -94,7 +107,8 @@ end
 % --- PLOT 1: Closed-loop PI simulation (with Anti-Windup) ---
 figure('Color', 'w', 'Name', 'Closed-loop PI simulation (Anti-Windup)');
 sgtitle('Closed-loop PI simulation (With Anti-Windup)');
-subplot(2,1,1);
+
+subplot(3,1,1);
 plot(t, w_measured_awd, 'b', 'LineWidth', 1.5); hold on;
 yline(w_target, 'r--', 'LineWidth', 1.5);
 xlabel('Time (s)'); ylabel('Velocity (rad/s)');
@@ -102,16 +116,25 @@ title('Closed-Loop Motor Response');
 legend('Measured Velocity (Anti-Windup)', 'Target Velocity', 'Location', 'southeast');
 grid on;
 
-subplot(2,1,2);
+subplot(3,1,2);
 plot(t, applied_voltage_awd, 'g', 'LineWidth', 1.5);
 xlabel('Time (s)'); ylabel('Voltage (V)');
-title('Control Action (PI Output Voltage)');
+title('Control Action (Applied Voltage u)');
+grid on;
+
+subplot(3,1,3);
+plot(t, P_log_awd, 'Color', [0.00 0.45 0.74], 'LineWidth', 1.5); hold on;
+plot(t, I_log_awd, 'Color', [0.85 0.33 0.10], 'LineWidth', 1.5);
+xlabel('Time (s)'); ylabel('Voltage (V)');
+title('PI Internal Terms (Logged P and I)');
+legend('P term (Kp * error)', 'I term (Integral)', 'Location', 'best');
 grid on;
 
 % --- PLOT 2: Closed-loop PI simulation (Only Voltage Clamp at 6V, No Anti-Windup) ---
 figure('Color', 'w', 'Name', 'Closed-loop PI simulation (Only 6V Clamp)');
 sgtitle('Closed-loop PI simulation (Only Voltage Clamp at 6 V - No Anti-Windup)');
-subplot(2,1,1);
+
+subplot(3,1,1);
 plot(t, w_measured_clamp, 'm', 'LineWidth', 1.5); hold on;
 yline(w_target, 'r--', 'LineWidth', 1.5);
 xlabel('Time (s)'); ylabel('Velocity (rad/s)');
@@ -119,8 +142,16 @@ title('Closed-Loop Motor Response (With Windup Overshoot)');
 legend('Measured Velocity (Only Clamp)', 'Target Velocity', 'Location', 'southeast');
 grid on;
 
-subplot(2,1,2);
+subplot(3,1,2);
 plot(t, applied_voltage_clamp, 'Color', [0.85 0.33 0.10], 'LineWidth', 1.5);
 xlabel('Time (s)'); ylabel('Voltage (V)');
 title('Control Action (Saturated at 6 V)');
+grid on;
+
+subplot(3,1,3);
+plot(t, P_log_clamp, 'Color', [0.00 0.45 0.74], 'LineWidth', 1.5); hold on;
+plot(t, I_log_clamp, 'Color', [0.85 0.33 0.10], 'LineWidth', 1.5);
+xlabel('Time (s)'); ylabel('Voltage (V)');
+title('PI Internal Terms (Logged P and I)');
+legend('P term (Kp * error)', 'I term (Integral)', 'Location', 'best');
 grid on;
