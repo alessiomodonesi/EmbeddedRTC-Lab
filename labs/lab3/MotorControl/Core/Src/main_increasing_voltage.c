@@ -275,8 +275,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       if (tick < N_STEPS)
         v_ref = single_step * tick; // compute the step reference ONLY during the experiment time
       else if (tick >= N_STEPS && tick < 2 * N_STEPS) {
-        float M1_SIGN = -1; // reverse experiment
-        float M2_SIGN = -1;
+        M1_SIGN = -1; // reverse experiment
+        M2_SIGN = -1;
         v_ref = single_step * (tick - N_STEPS);
       } else
         v_ref = 0.0f; // stop the whels when the experiment end
