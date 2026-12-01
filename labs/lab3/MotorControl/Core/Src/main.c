@@ -190,6 +190,10 @@ static void updateSpeedReference(char key)
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
+
+    /* fail safe logic */
+    reset_PI1 = true;
+    reset_PI2 = true;
     break;
 
   case '*': /* if you are not typing, set the sign to '-', otherwise reset the input */
@@ -230,16 +234,6 @@ static void updateSpeedReference(char key)
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
-
-    /* FAIL SAFE for stopping the turtlebot, it won't immediately stops BUT at least it stop
-     * cuz if there are errors / bugs in the code and, for example, the integrator error it's too large
-     * it take too much to discharge the error, making the wheels spins too long even when the target
-     * velocity is 0, it'll probably overshoots and wooble but it'll stops.
-
-     * NOTE: it's important to check if the exploding of the parameters (e.g. I) is solved, don't forget to check it
-     * just because during tests you had this FAIL SAFE instruction, it would be an important error on the final project.*/
-    reset_PI1 = true;
-    reset_PI2 = true;
     break;
 
   default:
