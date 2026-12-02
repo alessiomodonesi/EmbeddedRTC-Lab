@@ -56,7 +56,7 @@
   \end{center}
 
   \begin{center}
-    \begin{Large}Laboratory report\\
+    \begin{Large}Laboratory 3 report\\ Motor speed control and anti-windup\\
     \end{Large}
     \par
   \end{center}
@@ -88,134 +88,486 @@
 
 \end{titlepage}
 
-\tableofcontents
-\newpage
+\tableofcontents \newpage
 
-\section{Laboratory 1}
+\section{Laboratory 3: Closed-Loop Motor Speed Control}
+\label{sec:lab3}
 
-In this lab ....
-
-\subsection{Relevant theoretical notions}
-
-Lorem ipsum dolor sit amet, consectetur adipisci elit, sed eiusmod tempor incidunt ut labore et dolore magna
-aliqua. Ut enim ad minim veniam, quis nostrum exercitationem ullam corporis suscipit laboriosam, nisi ut
-aliquid ex ea commodi consequatur.
-
-\begin{figure}[!h]
-  \centering
-  \includegraphics[width=0.4\textwidth]{figures/turtlebot_1.jpg}
-  \caption{The TurtleBot}
-  \label{fig:turtlebot}
-\end{figure}
-
-In Figure~\ref{fig:turtlebot} ...
-
-\begin{figure}[!ht]
-  \centering
-  \subfloat[The TurtleBot 1 ]
-  {\includegraphics[width=0.3\textwidth,height=0.45\textwidth]{figures/turtlebot_1.jpg}
-    \label{fig:tbot1}}
-  \subfloat[The TurtleBot 2]
-  {\includegraphics[width=0.3\textwidth,height=0.5\textwidth]{figures/turtlebot_2.jpg}
-    \label{fig:tbot2}}
-  \caption{The TurtleBot}
-\end{figure}
+In this laboratory we closed the speed loop on the two DC motors of the TurtleBot. We reused the
+speed measurement, the PWM generation and the first-order motor models identified in
+Laboratory~2, and we implemented a discrete PI controller running at 100~Hz. The work covered the
+forward/brake and forward/coast drive modes, negative speed references, an anti-windup mechanism and
+a keypad interface for setting the reference.
 
 \subsection{Brief Introduction and Objectives}
 
-Provide a high-level overview of the laboratory experience. Describe the goals of the activity, the hardware
-or software platform under test, and what key concepts were intended to be explored during the lab session.
+The goal was to control the angular speed of each wheel independently with a PI controller, using
+the gains obtained from the model of Laboratory~2. The activity was organised in the following
+steps:
+
+\begin{itemize}[nosep]
+  \item implement two independent discrete PI controllers, one per motor, in the 100~Hz timer
+    interrupt;
+  \item support positive and negative references and keep the 50\,\% duty-cycle limit;
+  \item implement the controller in forward/brake mode, which was the best-behaved mode in
+    Laboratory~2, and repeat the experiment in forward/coast mode;
+  \item acquire the closed-loop step response and compare rise time, settling time, overshoot and
+    steady-state error with the simulation of the identified model;
+  \item add an anti-windup mechanism and show its effect on the response;
+  \item as a bonus, set the two speed references from the keypad instead of hard-coding them.
+\end{itemize}
 
 \subsection{Problem Analysis}
 
-Analyse the requirements or specs of the given engineering problem before jumping into implementation:
-\begin{itemize}
-  \item What are the constraints (e.g., memory limits, sampling rate, processing budget)?
-  \item What performance criteria must be met (e.g., settling time, overshoot, steady-state error)?
+The software has to perform four operations every 10~ms: read the two encoders, compute the two PI
+actions, update the two H-bridges and send a log packet. The peripheral configuration is the same as
+in Laboratory~2 (Table~\ref{tab:lab3-peripherals}), so the design effort was mainly in the control
+law and in the interaction between the control loop and the keypad.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{@{}llll@{}}
+    % tex-fmt: off
+    \toprule
+    Peripheral    & Configuration                          & Function                          & Rate       \\
+    \midrule
+    TIM3, TIM4    & encoder mode TI12, ARR 3839, filter 15 & wheel position (motor 1, motor 2) & continuous \\
+    TIM6          & PSC 959, ARR 999                       & PI control loop and sampling      & 100 Hz     \\
+    TIM8 CH1--CH4 & PWM mode 1, PSC 959, ARR 399           & IN1/IN2 of the two DRV8871        & 250 Hz     \\
+    USART3        & 115200 baud, 8N1                       & data logger to the PC             & 100 Hz     \\
+    \bottomrule
+    % tex-fmt: on
+  \end{tabular}
+  \caption{Peripheral allocation used by the closed-loop firmware.}
+  \label{tab:lab3-peripherals}
+\end{table}
+
+The main constraints and risks were the following.
+
+\begin{itemize}[nosep]
+  \item \textbf{Actuator saturation.} The supply is 12~V and the motors are rated for about 6~V, so
+    the output is limited to $\pm6$~V ($\pm50\,\%$ duty cycle). A large step makes the PI saturate,
+    and without anti-windup the integral state keeps growing while the output cannot follow it.
+  \item \textbf{Negative references.} The controller must work in both directions. The H-bridge inputs
+    are swapped when the duty cycle is negative, and the integral state must remain consistent.
+  \item \textbf{Reference changes.} The reference can change at any time from the keypad, while the PI
+    runs in the timer interrupt. The shared variables must therefore be updated with atomic 32-bit
+    stores and read only once per control period.
+  \item \textbf{Logging.} The packet now contains eight floats (two speeds, two voltages, proportional
+    and integral terms of both controllers). The blocking UART transmission must still fit inside the
+    10~ms period.
+  \item \textbf{Safety.} A wrong reference or a runaway controller can damage the robot. A dedicated
+    stop key and a software limit of $\pm16$~rad/s were added.
+  \item \textbf{Zero-speed behaviour.} When the reference is zero, the proportional term vanishes but
+    the integral may still hold a small voltage. The controller can therefore keep a small PWM duty
+    cycle on a stopped wheel. This is harmless when the voltage is below the value needed to move the
+    wheel, but it must be understood and documented.
 \end{itemize}
 
-\subsection{Theoretical Background}
-Describe the relevant theoretical concepts, mathematical models, equations, or physical laws applied.
+\subsection{Relevant Theoretical Background}
+\label{sec:lab3-theory}
 
-For example, considering a continuous transfer function:
+\paragraph{Motor model.} In Laboratory~2 each motor was identified as a first-order system with a
+small delay,
 \begin{equation}
-  G(s) = \frac{K}{\tau s + 1} e^{-\theta s}
+  P(s)=\frac{\Omega(s)}{V_a(s)}=\frac{\mu}{1+Ts}\,e^{-\tau s},
+  \label{eq:lab3-model}
 \end{equation}
-Explain how this theoretical baseline guides the implementation choice or controller structure.
+where $\mu$ is the static gain [rad/s per V], $T$ the time constant and $\tau$ the delay. At the
+operating point $V_a=3.84$~V we found $\mu=2.408$~rad/s/V, $T=0.26$~s, $\tau=0.06$~s for motor~1 and
+$\mu=1.916$~rad/s/V, $T=0.25$~s, $\tau=0.06$~s for motor~2. The two motors are therefore similar in
+speed but the gain of motor~2 is about 20\,\% lower.
 
-\subsection{Design \& Implementation Choices}
+\paragraph{Discrete PI controller.} The controller is the same forward-Euler PI used in the
+simulation of Laboratory~2:
+\begin{equation}
+  u(k)=K_p\,e(k)+I(k),\qquad I(k)=I(k-1)+K_iT_s\,e(k),
+  \label{eq:lab3-pi}
+\end{equation}
+with $e(k)=w^\star(k)-w(k)$ and $T_s=10$~ms. Each wheel has its own gains and its own integral state,
+because the two motors have different parameters and must be controlled independently. The gains
+come from the Ziegler--Nichols open-loop rules applied to \eqref{eq:lab3-model}:
+\begin{equation}
+  K_p=\frac{0.9\,T}{\mu\,\tau},\qquad T_i=3\tau,\qquad K_i=\frac{K_p}{T_i}.
+  \label{eq:lab3-zn}
+\end{equation}
 
-Detail your design decisions, thought process, and engineering trade-offs.
+\paragraph{Sampling and discretisation.} The loop runs at $100$~Hz, so one period is $10$~ms, about
+$4\,\%$ of the motor time constant. The speed is the encoder count difference over one period, which
+adds no lag beyond the one-period delay of the discrete controller but fixes the measurement
+resolution: one count per period is $0.164$~rad/s, so at low speed the quantisation is large and the
+proportional term becomes noisy. A faster loop would reduce the delay but worsen the resolution, so
+the period is a compromise between the two.
 
-\subsubsection{Tools \& Software Environment}
+\paragraph{Saturation and wind-up.} When the controller output exceeds the actuator limit, the real
+input remains at $\pm U_{max}$ while the integral term continues to integrate a positive error. This
+is called wind-up: the controller stores a large amount of ``virtual'' voltage, and when the
+reference is reached or reversed the integral must unwind before the output leaves saturation. The
+effect is a large overshoot and a long settling time. A standard remedy is back-calculation: the
+difference between the requested output and the saturated one,
+\begin{equation}
+  e_s=u_{unsat}-u_{sat},
+  \label{eq:lab3-es}
+\end{equation}
+is fed back into the integrator through a gain $K_{awd}$:
+\begin{equation}
+  I(k)=I(k-1)+K_iT_s\bigl(e(k)-K_{awd}\,e_s(k)\bigr).
+  \label{eq:lab3-aw}
+\end{equation}
+When the output is not saturated $e_s=0$ and \eqref{eq:lab3-aw} reduces to the normal PI. A common
+rule of thumb is $K_{awd}=\sqrt{K_p/K_i}$. Written with the full precision stored in the firmware,
+the two values are $K_{awd}=0.4242611$ for motor~1 and $K_{awd}=0.4242591$ for motor~2. They differ
+by only $2\times10^{-6}$, in the sixth decimal digit, and the reason is in the Ziegler--Nichols rules
+themselves: since $K_i=K_p/T_i$ and $T_i=3\tau$, the ratio $K_p/K_i$ is exactly the integral time
+$T_i=3\tau$, so $K_{awd}=\sqrt{K_p/K_i}=\sqrt{3\tau}$ depends only on the motor delay and not on $\mu$
+or $T$. Both motors have $\tau=0.06$~s, so the exact value is $\sqrt{0.18}=0.4242641$ for both. The
+difference in the last digits comes from rounding: the gains stored in the firmware keep four
+decimals, so the recomputed ratio is not exactly $0.18$. In practice the two gains are the same, and
+one constant for both axes is justified.
 
-\begin{itemize}
-  \item \textbf{MATLAB / Simulink:} Used for offline parameter identification and simulation.
-  \item \textbf{C / C++ / Embedded IDE:} Used for real-time firmware execution.
-\end{itemize}
+\paragraph{Forward/brake and forward/coast.} In brake mode the winding is shorted during the PWM
+off-time: the current decays slowly, the braking torque is larger and the average voltage on the
+motor is close to $D\,V_{batt}$. In coast mode the bridge is in high impedance during the off-time:
+the current decays quickly through the body diodes and the wheel keeps turning by inertia. For the
+same duty cycle, coast mode therefore gives a higher speed and a more nonlinear, amplitude-dependent
+gain. This is why Laboratory~2 selected brake mode for the identification, and why we expect the PI
+tuned on the brake model to be more aggressive in coast mode.
+
+\subsection{Design and Implementation Choices}
+\label{sec:lab3-code}
+
+\subsubsection{Tools and Software Environment}
+
+The firmware was written in C, built and flashed with STM32CubeIDE (GCC and ST-LINK), and configured
+with STM32CubeMX. All peripherals were accessed through the STM32 HAL. MATLAB was used only for the
+offline analysis of the recorded data: loading the \texttt{.mat} files, computing the response
+metrics, running the discrete PI simulation and producing the plots. No MATLAB code is part of the
+firmware.
 
 \subsubsection{Code Structure}
 
-\begin{lstlisting}[language=C, caption={C code using listings}, label={lst:label} ]
-#include <stdio.h>
-int main()
+All the application code is in \texttt{Core/Src/main.c}. The PI controllers and the speed loop are
+kept in the TIM6 callback; the keypad is handled by an external interrupt on PF4. Listing~\ref{lst:pi}
+shows the essential part of the implementation: the PI with back-calculation and the body of the
+control interrupt.
+
+\begin{lstlisting}[language=C, caption={PI controller with back-calculation anti-windup and 100~Hz control loop (excerpt).}, label={lst:pi}]
+float PI1(float error)
 {
-  // print hello to the console
-  printf("Hello, world!");
-  return 0;
+  static float I1 = 0.0f;
+  float e_s = 0.0f;
+  float P = KP1 * error;
+
+  if (reset_PI1) { I1 = 0.0f; reset_PI1 = false; }
+
+  float I1_pred = I1 + KI1 * error * TS;
+  float voltage = P + I1_pred;
+
+  if (voltage > U_MAX) {
+    e_s = voltage - U_MAX;
+    I1 += KI1 * (error - K_AWD1 * e_s) * TS;
+  } else if (voltage < -U_MAX) {
+    e_s = voltage + U_MAX;
+    I1 += KI1 * (error - K_AWD1 * e_s) * TS;
+  } else {
+    I1 += KI1 * error * TS;
+  }
+
+  data.p1 = P;  data.i1 = I1;
+  voltage = P + I1;
+  return voltage;
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM6)
+  {
+    float w1 = counts_to_rads(enc_delta(&htim3, &TIM3_previous_count));
+    float w2 = counts_to_rads(enc_delta(&htim4, &TIM4_previous_count));
+    static float w1_ref = 0.0f, w2_ref = 0.0f;
+
+    if (logger.tx_enable) { w1_ref = w_target_1; w2_ref = w_target_2; }
+    else { w1_ref = w2_ref = 0.0f; reset_PI1 = reset_PI2 = true; }
+
+    float u1 = motor_set_voltage(M1_IN1_CH, M1_IN2_CH, PI1(w1_ref - w1));
+    float u2 = motor_set_voltage(M2_IN1_CH, M2_IN2_CH, PI2(w2_ref - w2));
+
+    data.w1 = w1; data.w2 = w2; data.u1 = u1; data.u2 = u2;
+    ertc_dlog_send(&logger, &data, sizeof(data));
+  }
 }
 \end{lstlisting}
 
-See code~\ref{lst:label}.
+The functions inherited from Laboratory~2 are unchanged: \texttt{enc\_delta} corrects the encoder
+counter overflow and underflow, \texttt{counts\_to\_rads} converts counts into rad/s using the 3840
+counts per wheel revolution, and \texttt{motor\_set\_voltage} converts the requested voltage into a
+signed duty cycle, saturates it at $\pm0.5$ and writes the TIM8 compare registers. The drive mode is
+selected at compile time with the macro \texttt{DRIVE\_MODE}; the final firmware uses
+\texttt{MODE\_BRAKE}.
 
-\subsection{Controller Design (If Applicable)}
+\paragraph{Keypad interface.} The bonus was implemented with the SX1509 keypad already used in
+Laboratory~1. The external interrupt on PF4 reads the row and column registers over I2C and decodes
+the key; a second function, \texttt{updateSpeedReference}, updates the reference. Keys \texttt{A},
+\texttt{B} and \texttt{C} select motor~1, motor~2 or both, \texttt{D} is an immediate stop, the digits
+compose the value, \texttt{*} sets the negative sign (or clears the input), and \texttt{\#} confirms
+the value. The reference is clamped to $\pm16$~rad/s. The EXTI interrupt has preemption priority~2,
+while TIM6 has priority~1, so the 100~Hz control loop can preempt the I2C transaction and is never
+delayed by the keypad.
 
-If the activity involved control system synthesis:
-\begin{itemize}
-  \item State desired requirements (e.g., Settling Time $T_s < 1.0\,\text{s}$, Phase Margin $\phi_m > 45^\circ$).
-  \item Detail the tuning method (e.g., pole placement, root locus, frequency response tuning).
-\end{itemize}
+\paragraph{Integral reset and logging.} The integral states are reset when the logger is disabled.
+When the logger is enabled the references become active and the controller starts from a known state.
+The log packet also contains the proportional and integral terms, so the wind-up can be observed
+directly from the acquired data. The two reference variables are declared \texttt{volatile} because
+they are written in the EXTI callback and read in the TIM6 callback; each one is a 32-bit value, so a
+single load or store is atomic on the Cortex-M7.
 
-\subsection{Discovered Issues, Calibration \& Workarounds}
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{@{}lccccc@{}}
+    % tex-fmt: off
+    \toprule
+    Motor & $\mu$ [rad/s/V] & $T$ [s] & $K_p$ & $K_i$ & $K_{awd}$ \\
+    \midrule
+    1     & 2.408 & 0.26 & 1.6196 & 8.9979  & 0.4242611 \\
+    2     & 1.916 & 0.25 & 1.9574 & 10.8747 & 0.4242591 \\
+    \bottomrule
+    % tex-fmt: on
+  \end{tabular}
+  \caption{Plant parameters from Laboratory~2 and controller parameters stored in the firmware.}
+  \label{tab:lab3-gains}
+\end{table}
 
-This section captures critical unexpected findings during execution:
-\begin{itemize}
-  \item \textbf{Unforeseen Issues:} Detail any problems not noticed during the design phase (e.g., noise on
-        sensor pins, numerical overflow).
-  \item \textbf{Calibration \& Performance Gaps:} If the controller did not achieve perfect calibration or
-        desired performance, explain why (e.g., unmodeled dynamics, saturation limits, transport delay) and
-        propose plausible fixes.
-  \item \textbf{Original / Experimental Solutions:} If original or non-standard approaches were tried,
-        describe why they were developed and assess their success or failure.
-\end{itemize}
+\subsection{Experimental Procedure and Data Processing}
+\label{sec:lab3-proc}
 
-\subsection{Results and Graphical Analysis}
+We recorded the closed-loop response for reference speeds of $2$, $6$, $8$, $14$ and $-16$ to
+$-6$~rad/s, both in forward/brake and in forward/coast mode, with and without anti-windup. The
+reference was typed on the keypad after the MATLAB logger had started, so each recording begins with
+a waiting time at 0~V. For this reason the analysis aligns the time axis on the first sample in which
+the commanded voltage becomes non-zero; for the first runs without anti-windup, whose log started
+with the output already saturated, the time axis is aligned on the first sample in which the wheel
+starts moving.
 
-Present collected measurements, plots, and experimental data. Describe what each plot demonstrates rather
-than just attaching graphics.
+The metrics are computed from the measured speed as follows: the delay is the time from the voltage
+step to 10\,\% of the reference, the rise time is the 10--90\,\% time, the settling time is the last
+time the speed leaves a $\pm6\,\%$ band (with a minimum band of $\pm0.3$~rad/s), and the overshoot is
+the peak above the reference. The steady-state value is the mean of the last 10\,\% of the run. All
+the scripts used for the analysis are in the \texttt{DataElaboration} folder of the project and are
+not part of the firmware.
+
+\subsection{Results and Discussion}
+\label{sec:lab3-results}
+
+\paragraph{Closed-loop step response.} Figure~\ref{fig:step} shows the response to a 6~rad/s step in
+forward/brake mode with anti-windup. Both motors reach the reference in about 0.1~s, with a small
+overshoot of 3.6\,\% and no steady-state error. The response is much faster than the open-loop motor,
+whose time constant is about 0.25~s, and the two wheels behave almost identically even if their
+static gains differ by 20\,\%. The voltage settles at about 2.7~V for motor~1 and 3.1~V for motor~2,
+which is consistent with $w/\mu$ and with the lower gain of motor~2.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.57\textwidth]{figures/lab3_step_aw.png}
+  \caption{Measured closed-loop response to a 6~rad/s step in forward/brake mode with anti-windup:
+  wheel speeds (top) and applied voltages (bottom).}
+  \label{fig:step}
+\end{figure}
+
+\paragraph{Effect of the anti-windup.} Figure~\ref{fig:aw} compares the same 6~rad/s step with and
+without the back-calculation path. Without anti-windup the output stays at 6~V for about 1.2~s and the
+speed reaches 15.2~rad/s (motor~1) and 13.7~rad/s (motor~2), that is an overshoot of 154\,\% and
+129\,\%. The integral term has accumulated much more voltage than the motor can use, and the wheel
+overshoots while the controller unwinds. With anti-windup the peak is 6.2~rad/s and the settling time
+is 0.12~s. The improvement is the direct consequence of \eqref{eq:lab3-aw}: as soon as the requested
+voltage exceeds 6~V, the correction term $K_{awd}e_s$ subtracts from the integrated error and the
+integral state stays close to the value that the actuator can actually deliver.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\textwidth]{figures/lab3_aw_compare.png}
+  \caption{Measured speed for a 6~rad/s step without (left) and with (right) anti-windup, forward/brake
+  mode. The time axis is aligned on the first movement of the wheel.}
+  \label{fig:aw}
+\end{figure}
+
+\paragraph{Behaviour around the target without anti-windup.} The same recording shows that the speed
+does eventually reach the reference, but the applied voltage keeps moving up and down around its mean
+value. The reason is the state of the integrator: during the long saturation it charged to a voltage
+several times larger than the one needed at steady state, and it can only discharge through the error
+produced after the overshoot. The proportional and integral terms therefore alternate in sign for a
+long time, and the controller keeps crossing the target from above and below. The result is acceptable
+because the speed stays inside a narrow band around the reference, so the robot can still follow a
+line. It is, however, a poor use of the actuator and it makes the settling time very long, which is
+the clearest practical argument for the back-calculation path: it does not only remove the overshoot,
+it also removes the long voltage oscillation that follows the transient.
+
+\paragraph{Brake versus coast.} Figure~\ref{fig:modes} compares the two drive modes at 8~rad/s with
+anti-windup. The initial rise is almost the same, but coast mode has a larger overshoot and a longer
+settling time: at 8~rad/s the overshoot is 14.5\,\% (motor~1) and 8.4\,\% (motor~2) in coast mode,
+against 4.3\,\% for both motors in brake mode, and the settling time grows from 0.13--0.18~s to
+0.34--0.43~s. The steady-state voltage is also lower in coast mode (about 1.7--2.4~V against
+3.0--3.4~V), because during the on-time the full supply is applied and the wheel freewheels during the
+off-time. This confirms the result of Laboratory~2: the coast gain is larger and more nonlinear, so
+the PI tuned on the brake model is more aggressive there. Brake mode remains the better choice for
+speed control, and it is the mode used in the final firmware.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\textwidth]{figures/lab3_modes.png}
+  \caption{Forward/brake and forward/coast response to an 8~rad/s step with anti-windup, motor~1
+  (left) and motor~2 (right).}
+  \label{fig:modes}
+\end{figure}
+
+\paragraph{Negative references and speed limits.} Negative steps behave like positive ones: at
+$-6$~rad/s the overshoot is 3.6\,\% and the settling time 0.12--0.15~s, and at $-10$~rad/s the
+overshoot is 3.1--4.7\,\% with a settling time of 0.26--0.35~s. The behaviour is therefore symmetric
+enough for the line-following task. The limit of $\pm16$~rad/s is not reachable in practice: with a
+$-16$~rad/s reference motor~1 stops at $-14.2$~rad/s and motor~2 at $-11.9$~rad/s, because 6~V are
+not enough to overcome friction and load at that speed. The reference is still accepted by the
+keypad, but the controller remains saturated and the steady-state error is large. A more realistic
+software limit would be $\pm14$~rad/s, or the limit should depend on the battery voltage.
+
+\begin{table}[H]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}ccccc|ccc@{}}
+    % tex-fmt: off
+              &        & \multicolumn{3}{c|}{Motor 1} & \multicolumn{3}{c}{Motor 2} \\
+    Ref [rad/s] & Mode  & $t_r$ [s] & $t_s$ [s] & OS [\%] & $t_r$ [s] & $t_s$ [s] & OS [\%] \\
+    \midrule
+    6           & brake & 0.10 & 0.12 & 3.6 & 0.11 & 0.12 & 3.6 \\
+    8           & brake & 0.12 & 0.13 & 4.3 & 0.15 & 0.18 & 4.3 \\
+    14          & brake & 0.31 & 0.37 & 5.2 & 0.41 & 0.47 & 2.8 \\
+    $-6$        & brake & 0.10 & 0.12 & 3.6 & 0.13 & 0.15 & 3.6 \\
+    $-10$       & brake & 0.24 & 0.26 & 4.7 & 0.31 & 0.35 & 3.1 \\
+    8           & coast & 0.14 & 0.43 & 14.5 & 0.14 & 0.34 & 8.4 \\
+    \bottomrule
+    % tex-fmt: on
+  \end{tabular}
+  \caption{Measured closed-loop metrics with anti-windup. $t_r$: 10--90\,\% rise time; $t_s$: settling
+  time in a $\pm6\,\%$ band; OS: overshoot.}
+  \label{tab:lab3-metrics}
+\end{table}
+
+\paragraph{Model versus experiment.} Figure~\ref{fig:sim} compares the measured 6~rad/s response with
+the discrete simulation of the identified model. With the delay $\tau=0.06$~s used for the design,
+the simulation predicts an overshoot of about 30\,\% and a slower response than the experiment. With
+$\tau=0.01$~s, which is the real delay estimated in Laboratory~2 after removing the acquisition
+filter, the simulation matches the measured curve much better. The reason is that the 0.06~s delay
+was largely produced by the causal low-pass filter used during the identification, while the firmware
+uses the raw encoder speed inside the loop and therefore has almost no delay. The Ziegler--Nichols
+gains are consequently conservative on the real plant, not aggressive, and this explains the small
+overshoot observed on the robot.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\textwidth]{figures/lab3_real_vs_sim.png}
+  \caption{Measured response to a 6~rad/s step against the discrete PI simulation with the design
+  delay $\tau=0.06$~s and with the short delay $\tau=0.01$~s.}
+  \label{fig:sim}
+\end{figure}
+
+\paragraph{Steady-state ripple.} Figure~\ref{fig:ripple} is a zoom of the measured speed at steady
+state. The speed is not perfectly constant: it oscillates by about $\pm0.15$~rad/s (peak-to-peak
+about 0.3~rad/s) at the wheel rotation frequency. One encoder count in 10~ms corresponds to
+0.164~rad/s, so most of this ripple is
+the quantization of the speed measurement, with a small contribution from the eccentricity of the
+wheel and the gearbox. The PI does not remove it because the loop bandwidth is much higher than the
+rotation frequency, and the ripple is well inside the $\pm6\,\%$ settling band used in
+Table~\ref{tab:lab3-metrics}. The average steady-state error is below 0.05~rad/s in all the runs
+listed there.
+
+The applied voltage is not smooth either. At 8~rad/s it swings by roughly $0.7$--$1.2$~V peak to peak
+around its mean value, in phase with the speed ripple, because the controller reacts to each change of
+the measured speed. When one encoder count is missing or extra, the measured speed jumps by
+$0.164$~rad/s, the proportional term follows immediately, and the voltage makes a short spike. These
+spikes are not a sign of instability: the wheel inertia filters them out, the speed stays inside the
+band, and the average voltage remains the one required by the load. They do show that the loop is
+working close to the resolution of its own sensor, and that a low-pass filter on the measured speed,
+or a longer measurement window, would give a smoother voltage at the cost of a small delay.
 
 \begin{figure}[htbp]
   \centering
-  \framebox[0.85\textwidth]{\vbox to 45mm{\vfill \centerline{\textit{[ Insert Step Response Plot / Data
-              Visualisation Here ]}} \vfill}}
-  \caption{Step response comparison: Target trajectories vs. Measured output.}
-  \label{fig:step_response}
+  \includegraphics[width=0.48\textwidth]{figures/ss_detail.png}
+  \caption{Zoom of the measured speeds at steady state: the periodic ripple is mainly the encoder
+  quantization (0.164~rad/s per count) at the wheel rotation frequency.}
+  \label{fig:ripple}
 \end{figure}
+
+\paragraph{Residual voltage at standstill.} When the reference is set back to zero at the end of a
+run, the applied voltage does not reach exactly zero. We measured a residual of 0.26~V and 0.46~V on
+the two motors after the 6~rad/s test, and of $-0.02$~V and 0.20~V after the 8~rad/s test. This is
+normal: while the wheel decelerates the integrator stores voltage, and once the wheel has stopped the
+proportional term is zero but nothing discharges the integral, because the speed error is also zero.
+A fraction of a volt, against the 3~V needed at steady state, is below the value that overcomes static
+friction: the wheel stays still and the winding hums at the $250$~Hz PWM frequency. This is harmless,
+but the hum is audible; resetting the integral state when both the reference and the measured speed
+are close to zero removes it.
+
+\subsection{Discovered Issues and Workarounds}
+\label{sec:lab3-issues}
+
+\paragraph{Recordings that start inside the transient.} The first runs without anti-windup were
+saved with the output already saturated at the first sample, so the true step instant was not in the
+file. We handled this by aligning those curves on the first movement of the wheel, and we used the
+anti-windup recordings, which contain the complete waiting time at 0~V, for all the quantitative
+metrics. This is also why the delay values in Table~\ref{tab:lab3-metrics} are computed from the
+first non-zero voltage sample and not from the start of the log.
+
+\paragraph{Anti-windup gain.} The rule of thumb $K_{awd}=\sqrt{K_p/K_i}$ was used without further
+tuning. It works well at 6--14~rad/s, but it is not optimised: a larger gain would reduce the
+overshoot further at the cost of a slower recovery, and a smaller gain would leave more wind-up. We
+kept the rule of thumb because it gave a good compromise on both motors and because the same value
+can be used for both axes, which simplifies the code.
+
+\paragraph{Keypad and interrupt priorities.} The I2C read of the keypad takes place inside the EXTI
+callback. If the EXTI had a higher priority than TIM6, a key press could delay the control loop. We
+therefore set TIM6 to preemption priority~1 and EXTI4 to priority~2, so the control loop always
+preempts the keypad transaction. The two reference variables are 32-bit floats and are read once per
+period; a change of both references from the keypad can reach the controllers one period apart, which
+is harmless here.
+
+\paragraph{Logging bandwidth.} With eight floats per packet the UART payload is 32 bytes, about
+2.8~ms at 115200 baud, or 28\,\% of the control period. The margin is sufficient, but it is the first
+thing to check if a recording looks short: a lost packet does not create a gap in the time axis, it
+simply shortens the run.
+
+\paragraph{Limits of the linear model.} The controller works well around 6--14~rad/s, but the
+amplitude-dependent gain and the lower gain in reverse mean that the linear model is valid only
+around its operating point. This is visible at $\pm16$~rad/s, where the motors cannot reach the
+reference, and at very low speed, where static friction dominates the first part of the response. A
+gain-scheduled controller or a feed-forward term proportional to the sign of the reference could
+improve these two regions.
 
 \subsection{Conclusions}
 
-Summarise the key learnings, whether the initial objectives were reached, and what improvements could be
-introduced in future iterations.
+We implemented a closed-loop speed controller for the two TurtleBot motors. The discrete PI with the
+Ziegler--Nichols gains of Laboratory~2 reaches a 6~rad/s step in about 0.1~s with a 3.6\,\%
+overshoot and no steady-state error, and it behaves almost identically on the two wheels. Without
+anti-windup the same step produces a peak of 15.2~rad/s and a settling time of more than a second;
+the back-calculation mechanism described by \eqref{eq:lab3-aw}, with $K_{awd}=\sqrt{K_p/K_i}=0.424$,
+removes almost all of the overshoot and keeps the response fast.
 
-\clearpage
-\appendix
+Forward/brake is confirmed as the better drive mode: forward/coast has a larger and more nonlinear
+gain, more overshoot and a longer settling time. Negative references work correctly in the range
+$-10$ to $-6$~rad/s, while $\pm16$~rad/s is beyond the capability of the 6~V supply. The comparison
+with the simulation showed that the delay of the identification model was largely an artefact of the
+acquisition filter. The keypad interface was implemented as a bonus and makes the
+reference easy to change during a test without reflashing the board. The main lesson is that the
+anti-windup is not optional when the actuator saturates, and that the quality of the model used for
+the tuning must always be checked against the closed-loop data.
 
-\section{Section in the Appendix}
-\label{sec:app1}
-
-\subsection{Subsection in the Appendix}
-\label{subsec:app2}
-
-Additional relevant information...
+% Space reserved for an additional photo: the last page has about 19 cm free.
+% Uncomment the block below, drop the image in figures/ and adjust the caption.
+% \begin{figure}[H]
+%   \centering
+%   \includegraphics[width=0.7\textwidth]{figures/lab3_extra.jpg}
+%   \caption{Photograph of the TurtleBot setup used for the closed-loop tests.}
+%   \label{fig:extra}
+% \end{figure}
 
 \end{document}
