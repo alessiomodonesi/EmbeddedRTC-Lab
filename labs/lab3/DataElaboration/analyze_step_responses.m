@@ -3,8 +3,8 @@
 
 % === CONFIGURATION: Change this folder path before running ===
 %folder_path = './forward-coast';
-folder_path = './forward-brake';
-%folder_path = './f-brake_anti-windup';
+%folder_path = './forward-brake';
+folder_path = './f-brake_anti-windup';
 %folder_path = './f-coast_anti-windup';
 
 % ==============================================================

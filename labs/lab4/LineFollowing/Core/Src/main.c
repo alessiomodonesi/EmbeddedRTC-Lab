@@ -70,7 +70,8 @@
 
 /* speed reference */
 #define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
-#define W_MAX 16.0f    /* maximum safety limit in rad/s */
+#define W_MAX 14.0f    /* maximum safety limit in rad/s */
+#define W_MIN -11.0f   /* minimum safety limit in rad/s */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -162,6 +163,16 @@ struct datalog {
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
 
+/* Clamp the speed between 2 thresholds */
+static float clamp_speed(float speed) {
+  if (speed > W_MAX) // forward
+    return W_MAX;
+  else if (speed < W_MIN) // reverse
+    return W_MIN;
+
+  return speed;
+}
+
 /* parses keypad characters to select target motor ('A','B','C'),
  * stop ('D'), set sign/reset ('*'), or confirm speed ('#');
  * custom logic adapted from lab1 */
@@ -212,10 +223,7 @@ static void updateSpeedReference(char key) {
       return;
 
     float new_ref = (float)(typed_sign * typed_val);
-    if (new_ref > W_MAX) // forward
-      new_ref = W_MAX;
-    if (new_ref < -W_MAX) // reverse
-      new_ref = -W_MAX;
+    new_ref = clamp_speed(new_ref);
 
     if (target_motor == 1)
       w_target_1 = new_ref;
@@ -392,15 +400,6 @@ static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage) 
   }
 
   return duty * (float)VBATT; // return the voltage correspondant to the duty cycle
-}
-
-static float clamp_speed(float speed) {
-  if (speed > W_MAX)
-    return W_MAX;
-  else if (speed < W_MIN)
-    return W_MIN;
-
-  return speed;
 }
 
 /* line sensor reader function */
