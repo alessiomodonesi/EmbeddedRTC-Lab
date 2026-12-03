@@ -65,6 +65,9 @@
 #define M2_IN1_CH TIM_CHANNEL_3 /* motor 2, encoder TIM4 */
 #define M2_IN2_CH TIM_CHANNEL_4
 
+#define TRUE 1
+#define FALSE 0
+
 /* speed reference */
 #define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
 #define W_MAX 16.0f    /* maximum safety limit in rad/s */
@@ -111,6 +114,9 @@ const char keypadLayout[4][4] = {
 
 volatile float w_target_1 = W_DEFAULT;
 volatile float w_target_2 = W_DEFAULT;
+/* reference only for the dumb line following controller, DON'T USE IT INSIDE PI
+ * CONTROLLERS */
+volatile float w_target_global = W_DEFAULT;
 
 /* variables for composing the number via the keypad */
 static int32_t typed_val = 0;    // digits typed so far
@@ -224,6 +230,7 @@ static void updateSpeedReference(char key)
     {
       w_target_1 = new_ref;
       w_target_2 = new_ref;
+      w_target_global = new_ref;
     }
 
     /* reset of the variables */
@@ -402,6 +409,59 @@ static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage)
   return duty * (float)VBATT; // return the voltage correspondant to the duty cycle
 }
 
+static float clamp_speed(float speed) {
+  if (speed > W_MAX)
+    return W_MAX;
+  else if (speed < W_MIN)
+    return W_MIN;
+
+  return speed;
+}
+
+/* line sensor reader function */
+static uint8_t line_read() {
+  static uint8_t line_data = 0;
+
+  // TODO: tune polling time for line sensor
+  if (HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR1 << 1, REG_DATA_B, 1, &line_data,
+                       1, 1000) == HAL_OK) {
+    return line_data;
+  }
+
+  /* exit with error */
+  return -1;
+}
+
+/* line following logic
+ * w1 = right wheel
+ * w2 = left wheel
+ */
+static float line_following(uint8_t measure) {
+  uint8_t leftmost = measure & 0b00000001;
+  uint8_t rightmost = measure & 0b10000000;
+  static uint8_t left_steer = 0;
+  static uint8_t right_steer = 0;
+
+  if (leftmost &&
+      (right_steer == FALSE)) { /* the robot has drifted too far left */
+    w_target_2 = clamp_speed(w_target_2 * 1.1);
+    w_target_1 *= 0.9;
+    right_steer = TRUE;
+    left_steer = FALSE;
+  } else if (rightmost &&
+             (left_steer == FALSE)) { /* the robot has drifted too far right */
+    w_target_1 = clamp_speed(w_target_1 * 1.1);
+    w_target_2 *= 0.9;
+    left_steer = TRUE;
+    right_steer = FALSE;
+  } else { /* the robot is going straight forward */
+    w_target_1 = w_target_global;
+    w_target_2 = w_target_global;
+    right_steer = FALSE;
+    left_steer = FALSE;
+  }
+}
+
 /* motor 1 controller */
 float PI1(float error)
 {
@@ -508,6 +568,12 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       reset_PI1 = true; /* I1 = 0 */
       reset_PI2 = true; /* I2 = 0 */
     }
+
+    /* line sensor reading */
+    uint8_t line_measured = line_read();
+
+    /* dumb line controller */
+    line_following(line_measured);
 
     /* computing the speed error */
     float w1_diff = w1_ref - w1_measured;
