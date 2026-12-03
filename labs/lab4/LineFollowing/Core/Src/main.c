@@ -413,7 +413,7 @@ static uint8_t line_read() {
   }
 
   /* exit with error */
-  return -1;
+  return -1; // we know that it's not correct, the warning from the compiler is a reminder to fix this
 }
 
 /* line following logic
@@ -616,7 +616,7 @@ int main(void) {
   /* USER CODE BEGIN 2 */
 
   logger.uart_handle = huart3; // for serial
-  // logger.uart_handle = huart2; // for wifi
+  // logger.uart_handle = huart5; // for wifi
 
   /* Reset LCD */
   HAL_GPIO_WritePin(GPIO_OUT_SPI_CS_LCD_GPIO_Port, GPIO_OUT_SPI_CS_LCD_Pin,
