@@ -10,15 +10,20 @@
 localUdpPort = 5000;
 remoteUdpPort = 9090;
 remoteIpAddress = "192.168.4.1";
-packetSpec = {'2*single', '2*single'};
+packetSpec = {'2*single', '2*single', '2*single', '4*uint8'};
 baudRate = 115200;
 
 %   configure scopes
-plotsGridSize = [2, 1];
+plotsGridSize = [4, 1];
 plotsContentList = [ ...
     1, 1, 1; ...    %   format: scope id, signal id, component id
+    1, 1, 2; ...    %
     2, 2, 1; ...    %
-    2, 2, 2];       %
+    2, 2, 2; ...    %
+    3, 3, 1; ...    %
+    3, 3, 2; ...    %
+    4, 4, 1; ...    %
+    4, 4, 2;];      %
 
 udpDataLoggerApp( ...
     "LocalUdpPort", localUdpPort, ...

@@ -179,6 +179,7 @@ struct datalog {
   float u1, u2; /* applied voltage [V]         */
   float p1, i1; /* logging of PI1 parameters   */
   float p2, i2; /* logging of PI2 parameters   */
+  // float yaw;    /* logging of yaw parameter    */
 } data;
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
