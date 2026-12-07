@@ -36,8 +36,13 @@
   frame=tb, % draw a frame at the top and bottom of the code block
   tabsize=4, % tab space width
   breaklines=true, % wrap long code lines instead of overflowing the page
+  breakatwhitespace=true, % break only at spaces, so ");" stays attached
+  breakindent=0pt, % no extra indent on wrapped lines
+  postbreak=\mbox{\tiny$\hookrightarrow$}, % mark that the line continues
+  basicstyle=\small\ttfamily, % smaller monospaced font
   showstringspaces=false, % don't mark spaces in strings
   numbers=left, % display line numbers on the left
+  numberstyle=\tiny\color{gray}, % smaller line numbers
   commentstyle=\color{gray}, % comment color
   keywordstyle=\color{blue}, % keyword color
   stringstyle=\color{red} % string color
@@ -523,7 +528,8 @@ of a register-based device over I2C: addressing, read/write transactions through
 \texttt{HAL\_I2C\_Mem\_Read/Write}, and the interpretation of a byte as a bitmask of eight independent
 signals.
 
-The comparison between Exercise~3 and Exercise~4 made clear the difference between software and hardware
+\medskip
+\noindent The comparison between Exercise~3 and Exercise~4 made clear the difference between software and hardware
 timing: the polling loop is simpler, but its period is the sum of the 100~ms delay and the time needed for
 the rest of the code, in this case the read and the print, so the actual sampling period is slightly longer
 than 100~ms. The timer interrupt, instead, gives an exact 10~Hz timebase. The same reasoning explains the

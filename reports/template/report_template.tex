@@ -32,12 +32,29 @@
 \sethlcolor{yellow}
 
 % set the default code style
+% \lstset{
+%   frame=tb, % draw a frame at the top and bottom of the code block
+%   tabsize=4, % tab space width
+%   breaklines=true, % wrap long code lines instead of overflowing the page
+%   showstringspaces=false, % don't mark spaces in strings
+%   numbers=left, % display line numbers on the left
+%   commentstyle=\color{gray}, % comment color
+%   keywordstyle=\color{blue}, % keyword color
+%   stringstyle=\color{red} % string color
+% }
+
+% set the default code style
 \lstset{
   frame=tb, % draw a frame at the top and bottom of the code block
   tabsize=4, % tab space width
   breaklines=true, % wrap long code lines instead of overflowing the page
+  breakatwhitespace=true, % break only at spaces, so ");" stays attached
+  breakindent=0pt, % no extra indent on wrapped lines
+  postbreak=\mbox{\tiny$\hookrightarrow$}, % mark that the line continues
+  basicstyle=\small\ttfamily, % smaller monospaced font
   showstringspaces=false, % don't mark spaces in strings
   numbers=left, % display line numbers on the left
+  numberstyle=\tiny\color{gray}, % smaller line numbers
   commentstyle=\color{gray}, % comment color
   keywordstyle=\color{blue}, % keyword color
   stringstyle=\color{red} % string color
@@ -114,10 +131,10 @@ In Figure~\ref{fig:turtlebot} ...
   \centering
   \subfloat[The TurtleBot 1 ]
   {\includegraphics[width=0.3\textwidth,height=0.45\textwidth]{figures/turtlebot_1.jpg}
-    \label{fig:tbot1}}
+  \label{fig:tbot1}}
   \subfloat[The TurtleBot 2]
   {\includegraphics[width=0.3\textwidth,height=0.5\textwidth]{figures/turtlebot_2.jpg}
-    \label{fig:tbot2}}
+  \label{fig:tbot2}}
   \caption{The TurtleBot}
 \end{figure}
 
@@ -181,12 +198,12 @@ If the activity involved control system synthesis:
 This section captures critical unexpected findings during execution:
 \begin{itemize}
   \item \textbf{Unforeseen Issues:} Detail any problems not noticed during the design phase (e.g., noise on
-        sensor pins, numerical overflow).
+    sensor pins, numerical overflow).
   \item \textbf{Calibration \& Performance Gaps:} If the controller did not achieve perfect calibration or
-        desired performance, explain why (e.g., unmodeled dynamics, saturation limits, transport delay) and
-        propose plausible fixes.
+    desired performance, explain why (e.g., unmodeled dynamics, saturation limits, transport delay) and
+    propose plausible fixes.
   \item \textbf{Original / Experimental Solutions:} If original or non-standard approaches were tried,
-        describe why they were developed and assess their success or failure.
+    describe why they were developed and assess their success or failure.
 \end{itemize}
 
 \subsection{Results and Graphical Analysis}
@@ -197,7 +214,7 @@ than just attaching graphics.
 \begin{figure}[htbp]
   \centering
   \framebox[0.85\textwidth]{\vbox to 45mm{\vfill \centerline{\textit{[ Insert Step Response Plot / Data
-              Visualisation Here ]}} \vfill}}
+  Visualisation Here ]}} \vfill}}
   \caption{Step response comparison: Target trajectories vs. Measured output.}
   \label{fig:step_response}
 \end{figure}
