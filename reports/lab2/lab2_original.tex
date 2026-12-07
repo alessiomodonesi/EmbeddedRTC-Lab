@@ -36,8 +36,13 @@
   frame=tb, % draw a frame at the top and bottom of the code block
   tabsize=4, % tab space width
   breaklines=true, % wrap long code lines instead of overflowing the page
+  breakatwhitespace=true, % break only at spaces, so ");" stays attached
+  breakindent=0pt, % no extra indent on wrapped lines
+  postbreak=\mbox{\tiny$\hookrightarrow$}, % mark that the line continues
+  basicstyle=\small\ttfamily, % smaller monospaced font
   showstringspaces=false, % don't mark spaces in strings
   numbers=left, % display line numbers on the left
+  numberstyle=\tiny\color{gray}, % smaller line numbers
   commentstyle=\color{gray}, % comment color
   keywordstyle=\color{blue}, % keyword color
   stringstyle=\color{red} % string color
@@ -170,7 +175,8 @@ if the response starts after a delay $\tau$, $T$ is measured from the end of the
 the response is not sharp, so in our implementation $f_\infty$ is the mean of the last 50 samples (0.5~s) of the
 step, $\tau$ is the time at which the speed first exceeds 5\,\% of $f_\infty$, and $T$ is the time between the 5\,\%
 and the 63.2\,\% crossings. For an ideal first-order response the 5\,\% level is reached after $0.05\,T$, so this
-definition underestimates $T$ by about 5\,\%, which for $T\approx0.25$~s is about one sample. In the \emph{tangent method}
+definition underestimates $T$ by about 5\,\%, which for $T\approx0.25$~s is about one sample. In the
+\emph{tangent method}
 the straight line with the maximum slope $\dot y_{max}$ is drawn at the inflection point $(t_m,y_m)$; its intersections
 with the time axis and with the steady-state level give
 \begin{equation}
@@ -201,7 +207,7 @@ open loop. The activity was organised in the following steps:
   \item estimate $\mu$, $T$ and $\tau$ for both motors with two different methods and compare the results;
   \item compare the two drive modes (brake and coast) and the two directions of rotation;
   \item use the identified model to tune a PI controller with the Ziegler--Nichols rules and check the closed-loop
-        response in simulation.
+    response in simulation.
 \end{itemize}
 
 \noindent The loop was not closed on the hardware: the controller is implemented in the firmware but it is not used
@@ -237,14 +243,14 @@ the experiment parameters.
 
 \begin{itemize}[nosep]
   \item \textbf{Counter wrap-around.} The encoder timers count modulo 3840, so the difference of two readings is
-        correct only if the wheel turns less than half a revolution in 10~ms. The difference must be corrected on both
-        overflow and underflow, and the two cases are not symmetric.
+    correct only if the wheel turns less than half a revolution in 10~ms. The difference must be corrected on both
+    overflow and underflow, and the two cases are not symmetric.
   \item \textbf{Voltage limit.} The full duty cycle would apply 12~V to a 6~V motor. The requested voltage is
-        therefore saturated at $\pm6$~V, which corresponds to $\pm50$\,\% of the duty cycle.
+    therefore saturated at $\pm6$~V, which corresponds to $\pm50$\,\% of the duty cycle.
   \item \textbf{Reproducible experiment.} Five steps must be applied one after the other, each one starting from a
-        known speed, without a manual action. The sequence must restart from the beginning when a new acquisition starts.
+    known speed, without a manual action. The sequence must restart from the beginning when a new acquisition starts.
   \item \textbf{Noise.} The speed obtained by differentiating the encoder counts is affected by quantization and by
-        mechanical vibration, and the derivative needed by the tangent method amplifies both.
+    mechanical vibration, and the derivative needed by the tangent method amplifies both.
 \end{itemize}
 
 \subsection{Design \& Implementation Choices}
@@ -254,12 +260,12 @@ the experiment parameters.
 
 \begin{itemize}[nosep]
   \item \textbf{STM32CubeMX:} configuration of the clock tree, of the encoder timers, of the PWM timer, of the base
-        timer and of the UART used by the logger.
+    timer and of the UART used by the logger.
   \item \textbf{STM32CubeIDE:} writing, building and flashing of the firmware (GCC toolchain, ST-LINK probe).
   \item \textbf{MATLAB:} reception and storage of the data through the serial data logger app, low-pass filtering,
-        implementation of the two identification methods, Ziegler--Nichols tuning and simulation of the closed loop.
+    implementation of the two identification methods, Ziegler--Nichols tuning and simulation of the closed loop.
   \item \textbf{C with the STM32 HAL:} all peripherals are accessed through the HAL API; the data logger is a small
-        library provided with the course, based on COBS framing.
+    library provided with the course, based on COBS framing.
 \end{itemize}
 
 \subsubsection{Code Structure}
@@ -504,7 +510,7 @@ saturation in simulation (Section~\ref{sec:lab2-results}).
     % tex-fmt: on
   \end{tabular}
   \caption{PI gains obtained from the identified models. The rows marked ``used'' are the constants
-    \texttt{KP1/KI1} and \texttt{KP2/KI2} of the firmware.}
+  \texttt{KP1/KI1} and \texttt{KP2/KI2} of the firmware.}
   \label{tab:lab2-gains}
 \end{table}
 
@@ -557,7 +563,7 @@ Figure~\ref{fig:lab2-delay}.
   \centering
   \includegraphics[width=0.70\textwidth]{figures/filter_delay.png}
   \caption{The 3.84~V step of motor~1: raw speed, causal and zero-phase filtered speed, and the least-squares
-    first-order fit. The causal filter shifts the response by about 0.05--0.08~s.}
+  first-order fit. The causal filter shifts the response by about 0.05--0.08~s.}
   \label{fig:lab2-delay}
 \end{figure}
 
@@ -575,7 +581,7 @@ we verified this on the fitted model.
   \centering
   \includegraphics[width=0.70\textwidth]{figures/speed_derivates.png}
   \caption{Derivative of the raw and filtered speeds over the whole sequence. The raw derivative is dominated by
-    the quantization of the encoder (one count in 10~ms is 16~rad/s$^2$ of derivative).}
+  the quantization of the encoder (one count in 10~ms is 16~rad/s$^2$ of derivative).}
   \label{fig:lab2-deriv}
 \end{figure}
 
@@ -591,16 +597,16 @@ estimates for the controller.
   \subfloat[Motor 1]{\includegraphics[width=0.48\textwidth]{tangent/tangent_graph_m1.png}}\hfill
   \subfloat[Motor 2]{\includegraphics[width=0.48\textwidth]{tangent/tangent_graph_m2.png}}
   \caption{Tangent method on the five filtered steps: response (blue), tangent at the point of maximum slope (green)
-    and steady-state level (red).}
+  and steady-state level (red).}
   \label{fig:lab2-tangent}
 \end{figure}
 
 \paragraph{Non-linearity of the motor.} The estimated gain is not constant: for motor~1 it grows from
 2.18~rad/s/V at 2~V to 2.74~rad/s/V at 6~V (+25\,\%), and the time constant from 0.22 to 0.27~s; motor~2 shows the
-same overall trend (from 1.77 at 2~V to 2.32~rad/s/V at 6~V). We think that at low voltage the friction takes a larger part of the torque, so
+same overall trend (from 1.77 at 2~V to 2.32~rad/s/V at 6~V). We think that at low voltage the friction takes
+a larger part of the torque, so
 the speed per volt is lower. This is why the lecture suggests several operating points; since the gain
 varies with the voltage, the controller is designed at the chosen reference point $V_a=3.84$~V.
-
 
 \paragraph{Supply voltage.} The firmware declares \texttt{VBATT = 12}~V, which matches the bench power supply used
 in the laboratory. The motor is rated for about 6~V, so the duty cycle is limited to 50\,\% to apply at most 6~V
@@ -701,7 +707,7 @@ model is used near its operating point.
   \centering
   \includegraphics[width=0.70\textwidth]{figures/open-loop_simulation.png}
   \caption{Open-loop validation: measured speed of motor~1 compared with $G(s)$ and $P(s)$ driven by the recorded
-    voltage.}
+  voltage.}
   \label{fig:lab2-openloop}
 \end{figure}
 
@@ -716,7 +722,7 @@ and Table~\ref{tab:lab2-modes} gives the values at the operating point.
   \centering
   \includegraphics[width=0.85\textwidth]{figures/params_vs_voltage.png}
   \caption{Gain and time constant versus step amplitude: brake forward (solid), brake reverse (dashed, open markers)
-    and coast forward (dotted). Blue: motor~1, red: motor~2.}
+  and coast forward (dotted). Blue: motor~1, red: motor~2.}
   \label{fig:lab2-modes}
 \end{figure}
 
@@ -792,7 +798,7 @@ Figure~\ref{fig:lab2-closedloop}.
     % tex-fmt: on
   \end{tabular}
   \caption{Closed-loop analysis. PM/GM: phase and gain margin of $L(s)$; $t_r$: 10--90\,\% rise time; OS: overshoot;
-    $t_s$: 2\,\% settling time; sat.: time spent at the 6~V limit. ``Linear'' ignores the saturation.}
+  $t_s$: 2\,\% settling time; sat.: time spent at the 6~V limit. ``Linear'' ignores the saturation.}
   \label{tab:lab2-cl}
 \end{table}
 
@@ -801,7 +807,7 @@ Figure~\ref{fig:lab2-closedloop}.
   \includegraphics[width=0.85\textwidth]{figures/closed_loop_both.png}
   \caption{Simulated closed-loop response to a 10~rad/s step for both motors: speed (top) and control action
     (bottom), with plain saturation and with anti-windup on the design model, and with anti-windup on the fitted
-    model.}
+  model.}
   \label{fig:lab2-closedloop}
 \end{figure}
 
