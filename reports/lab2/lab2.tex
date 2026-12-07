@@ -9,6 +9,7 @@
 %\usepackage[utf8x]{inputenc}
 
 \usepackage{float}
+\usepackage{wrapfig}
 \usepackage{graphicx} % FOR final compile
 %\usepackage[draft]{graphicx} % doesn't draw / load the images every compile
 
@@ -31,6 +32,7 @@
 \usepackage{xcolor} % for setting colors
 \usepackage{soul} % for text highlighting
 \sethlcolor{yellow}
+\soulregister\ref7
 
 % set the default code style
 \lstset{
@@ -165,92 +167,65 @@ the experiment parameters.
 
 \subsubsection{DC motor model}
 
-A brushed DC motor is described by the electrical equation of the armature and by the mechanical equation of the
-rotor:
+A brushed DC motor is described by the armature electrical equation and the rotor mechanical equation:
 \begin{equation}
   V_a = R_a\,i_a + L_a\,\frac{di_a}{dt} + K_b\,\omega, \qquad J\,\frac{d\omega}{dt} = K_t\,i_a - b\,\omega .
   \label{eq:lab2-motor}
 \end{equation}
-The torque is proportional to the armature current through $K_t$, and the back-EMF is proportional to the speed
-through $K_b$. For an ideal motor the two constants are equal ($K_t = K_b = K$). Taking the Laplace
-transform of \eqref{eq:lab2-motor} gives
-\begin{equation}
-  G(s) = \frac{\Omega(s)}{V_a(s)} = \frac{K}{L_aJs^2 + (R_aJ+L_ab)s + (R_ab+K^2)} .
-  \label{eq:lab2-g2}
-\end{equation}
-For a small DC motor the electrical time constant $L_a/R_a$ is of the order of a millisecond, while the mechanical
-dynamics are two orders of magnitude slower. The two real poles of \eqref{eq:lab2-g2} are therefore well separated:
-the electrical pole is negligible at the frequencies of interest (the control loop runs at 100~Hz), and the motor
-behaves as a first-order system:
+The torque is proportional to the current through $K_t$, and the back-EMF is proportional to the speed through
+$K_b$; for an ideal motor $K_t=K_b=K$. The electrical time constant is about 1~ms, while the mechanical one is about
+0.26~s. At 100~Hz the electrical dynamics are negligible, so the motor behaves as a first-order system:
 \begin{equation}
   G(s) \simeq \frac{\mu}{1+Ts}, \qquad \mu = \frac{K}{R_ab+K^2}, \qquad T = \frac{R_aJ}{R_ab+K^2} .
   \label{eq:lab2-first}
 \end{equation}
-$\mu$ is the steady-state gain [rad/s per V] and $T$ the time constant [s], of the order of 0.26~s for the motors of
-the course.
+$\mu$ is the steady-state gain [rad/s per V] and $T$ the time constant [s].
 
-\subsubsection{H-bridge, DRV8871 and decay modes}
+\subsubsection{H-bridge and drive modes}
 
-Each motor is driven by a DRV8871, an H-bridge with two logic inputs. The pair $(IN1,IN2)$ selects the state of the
-bridge: $(1,0)$ forward, $(0,1)$ reverse, $(1,1)$ brake and $(0,0)$ coast. With a PWM signal whose duty cycle $D$ is
-below 100\,\% we alternate between forward and a second state. In \emph{brake} mode the winding is shorted during the
-off-time, the current decays slowly and the braking torque acts for a longer time. In \emph{coast} mode the bridge
-is in high impedance, the current decays quickly through the body diodes and the wheel keeps rotating by inertia.
-The supply is 12~V while the motor is rated for about 6~V, so the duty cycle is limited to 50\,\%.
+Each motor is driven by a DRV8871. Its two inputs select forward, reverse, brake or coast. With a PWM duty cycle
+$D<100\,\%$ we alternate between forward and a second state. In \emph{brake} mode the winding is shorted, the current
+decays slowly and the wheel stops faster. In \emph{coast} mode the bridge is open, the current decays through the
+body diodes and the wheel turns by inertia. The 12~V supply and the 6~V motor limit the duty cycle to 50\,\%.
 
-\subsubsection{Encoder and timer frequency}
+\subsubsection{Encoder and timers}
 
-The encoder produces two square waves $A$ and $B$ 90$^\circ$ out of phase; the direction of rotation is given by
-which one leads. We count every edge (4X decoding): the encoder gives 8 pulses per revolution at the motor shaft,
-the gearbox has a 120:1 ratio, so one wheel revolution corresponds to 3840 counts. Over one sampling period the
-speed is
+The encoder gives two square waves $90^\circ$ out of phase. With 4X decoding, 8 pulses per motor revolution and a
+120:1 gearbox, one wheel revolution is 3840 counts. The speed over one sample is
 \begin{equation}
   \omega = \frac{2\pi\,\Delta c}{N_{PPR}\,T_s},
   \label{eq:lab2-speed}
 \end{equation}
-where $\Delta c$ is the number of counts in the sample. One count in 10~ms is 0.164~rad/s, which is the resolution
-of the measurement. Since the direction is reconstructed from the difference of two readings, a movement larger
-than half a revolution between two samples cannot be distinguished from the opposite one, which sets the limit at
-1920 counts per sample, about 3000~rpm.
+where $\Delta c$ is the count difference. One count in 10~ms is 0.164~rad/s.
 
-\smallskip
-\noindent For a timer fed by a clock $f_{CLK}$, the update frequency is
+For a timer clocked at $f_{CLK}$:
 \begin{equation}
   f = \frac{f_{CLK}}{(PSC+1)(ARR+1)} .
   \label{eq:lab2-timer}
 \end{equation}
-On this board the timer clock is 96~MHz. The control loop uses TIM6 with $PSC=959$ and $ARR=999$, which gives
-100~Hz ($T_s=10$~ms). The PWM uses TIM8 with $PSC=959$ and $ARR=399$, which gives 250~Hz; one sampling period
-therefore contains 2.5 PWM periods.
+With 96~MHz, TIM6 ($PSC=959$, $ARR=999$) gives 100~Hz ($T_s=10$~ms), and TIM8 ($PSC=959$, $ARR=399$) gives 250~Hz,
+so one sample contains 2.5 PWM periods.
 
-\subsubsection{Step-response identification and PI tuning}
+\subsubsection{Identification and PI tuning}
 
-For the first-order model \eqref{eq:lab2-first} the response to a step $V_a$ is $y(t)=\mu V_a(1-e^{-t/T})$. In the
-\emph{63.2\,\% method} the gain is $\mu=f_\infty/V_a$, where $f_\infty$ is the steady-state speed, and the time
-constant is the time needed to reach 63.2\,\% of $f_\infty$; if the response starts after a delay $\tau$, $T$ is
-measured from the end of the delay. On measured data the start is not sharp, so we use the mean of the last 50
-samples (0.5~s) as $f_\infty$, the time at which the speed first exceeds 5\,\% of $f_\infty$ as the start, and the
-time between the 5\,\% and 63.2\,\% crossings as $T$. For an ideal response the 5\,\% level is reached after
-$0.05\,T$, so this definition underestimates $T$ by about 5\,\%, which is about one sample for $T\approx0.25$~s. In
-the \emph{tangent method} the straight line with the maximum slope $\dot y_{max}$ is drawn at the inflection point
-$(t_m,y_m)$; its intersections with the time axis and with the steady-state level give
+For the first-order model, a step $V_a$ gives $y(t)=\mu V_a(1-e^{-t/T})$. In the \emph{63.2\,\% method} the gain
+is $\mu=f_\infty/V_a$ and $T$ is the time to reach 63.2\,\% of $f_\infty$ after the delay $\tau$. On real data we
+use the mean of the last 50 samples as $f_\infty$ and measure $T$ between the 5\,\% and 63.2\,\% crossings. The
+\emph{tangent method} draws the line with maximum slope $\dot y_{max}$ at the inflection point $(t_m,y_m)$:
 \begin{equation}
   t_0 = t_m - \frac{y_m}{\dot y_{max}}, \qquad t_1 = t_m + \frac{f_\infty-y_m}{\dot y_{max}}, \qquad
   \tau=t_0, \quad T=t_1-t_0 .
   \label{eq:lab2-tangent}
 \end{equation}
+It needs the derivative, so it is sensitive to noise; a least-squares fit gives an independent check.
 
-\noindent The tangent method needs the derivative of the speed, so it is more sensitive to noise. As an
-independent check that needs no filtering, we also fitted the three parameters of $y(t)=\mu
-V_a(1-e^{-(t-\tau)/T})$, $t>\tau$, to the raw samples of each step by nonlinear least squares. The
-Ziegler--Nichols open-loop rules for a PI controller with transfer function
+The Ziegler--Nichols open-loop rules for a PI controller
 $C(s)=K_p\left(1+\frac{1}{T_is}\right)=K_p+\frac{K_i}{s}$ are
 \begin{equation}
   K_p = \frac{0.9\,T}{\mu\,\tau}, \qquad T_i = 3\tau, \qquad K_i = \frac{K_p}{T_i},
   \label{eq:lab2-zn}
 \end{equation}
-and they require $\tau>0$: a first-order system without delay can never oscillate with a pure proportional
-controller.
+and they require $\tau>0$.
 
 \subsection{Design \& Implementation Choices}
 \label{sec:lab2-code}
@@ -292,27 +267,61 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
 \noindent \textbf{\texttt{enc\_delta}} returns the signed number of counts between two readings and corrects overflow
 and underflow separately, because the counter can pass zero in both directions; \texttt{counts\_to\_rads}
-then applies \eqref{eq:lab2-speed}.
+then applies \eqref{eq:lab2-speed}. The wrap-around correction follows the implementation of the lecture and
+distinguishes the counting direction.
 
-\noindent \textbf{\texttt{motor\_set\_voltage}} computes the signed duty cycle, saturates it at $\pm0.5$,
-converts it into ticks of the PWM period and sets the two inputs. It uses \texttt{ARR+1 = 400} ticks, because with
-\texttt{ARR} the 100\,\% level would never be reached; in brake mode the forward input stays on for the whole period
-and the other one is modulated, while in coast mode only the forward input is modulated. When the duty cycle is
-negative the two inputs are swapped. The function returns the voltage after saturation, so the PC receives the
-input that was really commanded and not the one that was requested.
+\smallskip
+\noindent \textbf{\texttt{motor\_set\_voltage}} computes the signed duty cycle, saturates it, converts it
+into ticks of the PWM period and sets the two inputs. It uses \texttt{ARR+1 = 400} ticks, because with
+\texttt{ARR}, the 100\,\% level would never be reached by only 1 tick; in brake mode the forward input stays
+on for the whole period and the other one is modulated, while in coast mode only the forward input is
+modulated. When the duty cycle is negative the two inputs are swapped. The function returns the voltage after
+saturation, so the STM32 receives the input that was really commanded and not the one that was requested
+(maximum voltage values: $\pm6$ V).
 
+\smallskip
 \noindent \textbf{\texttt{step\_reference}} generates the sequence from the sample index, not from the measured time,
-so the durations follow $T_s$ without accumulation of floating-point error. The amplitudes are
-$\{2,\,3,\,3.84,\,5,\,6\}$~V; each one is applied as 200 samples at 0~V followed by 300 samples at the step
-value (2~s and 3~s), for a total of 25~s.
+so the durations follow $T_s$. The amplitudes are $\{2,\,3,\,3.84,\,5,\,6\}$~V; each one is applied as 200
+samples at 0~V followed by 300 samples at the step value (2~s and 3~s), for a total of 25~s. This gives a
+clean baseline before each step, which is what the segmentation in MATLAB needs to find the starting instant
+of every response.
+
+\begin{lstlisting}[language=C, caption={Automatic sequence of five steps.}, label={lst:lab2-step}]
+static const float step_amps[] = {2.0f, 3.0f, 3.84f, 5.0f, 6.0f};
+#define N_STEPS (sizeof(step_amps) / sizeof(float))
+
+static float step_reference(uint32_t ir_count)
+{
+  /* from seconds to ticks */
+  const uint32_t n_rest = (uint32_t)(T_REST / TS + 0.5);   /* 200 */
+  const uint32_t n_step = (uint32_t)(T_STEP / TS + 0.5);   /* 300 */
+  const uint32_t n_period = n_rest + n_step;               /* 500 */
+
+  uint32_t experiment_index = ir_count / n_period;
+  if (experiment_index >= N_STEPS)
+    return 0.0f; /* experiment finished, put voltage back to 0V */
+
+  uint32_t status = ir_count % n_period;
+  return (status >= n_rest) ? step_amps[experiment_index] : 0.0f;
+}
+\end{lstlisting}
 
 \subsection{Identification Experiment and Data Processing}
 
+\begin{wrapfigure}{r}{0.29\textwidth}
+  \centering
+  \vspace{-12pt}
+  \includegraphics[width=0.28\textwidth]{figures/motor_id.jpeg}
+  \caption{TurtleBot used in the experiment, with motor~1 and motor~2 marked.}
+  \label{fig:lab2-setup}
+  \vspace{-20pt}
+\end{wrapfigure}
+
 \paragraph{Setup and recorded data.} We applied the same five-step sequence to both motors at the same time.
-Motor~1 is the one read by TIM3 and motor~2 the one read by TIM4. We made four recordings: brake forward, used for
-the identification and the controller design; brake reverse, used to compare the directions; brake crossed, with
-motor~1 forward and motor~2 reverse; and coast forward, used to compare the drive modes. In the reverse recordings
-speeds and voltages are saved as positive values, so we could use the same scripts for all files.
+Motor~1 is the one read by TIM3 and motor~2 the one read by TIM4 (Figure~\ref{fig:lab2-setup}). We made three
+recordings: brake forward, used for the identification and the controller design; brake reverse, used to
+compare the directions; and coast forward, used to compare the drive modes. In the reverse recordings, speeds
+and voltages are saved as positive values, so we could use the same scripts for all files.
 
 \paragraph{Choice of the step amplitudes.} We followed the first hypothesis of the lecture: no prior knowledge of
 the operating point, so the parameters are estimated at several amplitudes and then compared. The set
@@ -321,6 +330,12 @@ tangent method were applied to all five steps; we kept the 63.2\,\% estimates be
 noise on the derivative. The reference voltage for the controller design is $3.84$~V, that is $0.64\times6$~V: this
 value comes from the laboratory document and from the lecture, where it is presented as the weighted operating point
 of the line-following task (the value $0.64$ itself is a convention adopted in the course material).
+
+\begin{wrapfigure}{l}{0.30\textwidth}
+  \vspace{-22pt}
+  \includegraphics[width=0.30\textwidth]{figures/motors_characteristic_vertical_upscaled.png}
+  \vspace{-40pt}
+\end{wrapfigure}
 
 \paragraph{Choice of the drive mode.} We used forward/brake (mode~2) for the identification and we also recorded one
 run in forward/coast (mode~3) to compare them. In brake mode the average voltage on the motor is close to
@@ -344,40 +359,41 @@ effect on the identified parameters is analysed in Section~\ref{sec:lab2-issues}
 
 \begin{figure}[H]
   \centering
-  \subfloat[$f_c=0.8$~Hz]{\includegraphics[width=0.31\textwidth]{figures/forward_underfit.png}}\hfill
-  \subfloat[$f_c=2$~Hz (selected)]{\includegraphics[width=0.31\textwidth]{figures/forward_selected.png}}\hfill
-  \subfloat[$f_c=8$~Hz]{\includegraphics[width=0.31\textwidth]{figures/forward_overfit.png}}
+  \subfloat[$f_c=0.8$~Hz]{\includegraphics[width=0.33\textwidth]{figures/forward_underfit.png}}\hfill
+  \subfloat[$f_c=2$~Hz (selected)]{\includegraphics[width=0.33\textwidth]{figures/forward_selected.png}}\hfill
+  \subfloat[$f_c=8$~Hz]{\includegraphics[width=0.33\textwidth]{figures/forward_overfit.png}}
   \caption{Choice of the filter cutoff on the 3.84~V step (grey: raw, blue: motor~1, red: motor~2).}
   \label{fig:lab2-fc}
 \end{figure}
 
-\paragraph{Data logging.} The firmware sends a packet of four floats (two speeds, two voltages) every 10~ms,
-encoded with COBS and sent on USART3 at 115200 baud: 18 bytes take 1.6~ms, 16\,\% of the period. The time axis is
-not transmitted: the MATLAB app adds $T_s=10$~ms per packet and assumes that no packet is lost. Both the voltage and
-the speed are sent in the same packet because the PC and the TurtleBot are asynchronous systems: without the voltage
-trace in the same acquisition it would be impossible to know exactly when the step was applied.
-
 \subsection{Controller Design}
 
-\paragraph{Identified model.} The 63.2\,\% method applied to the step at 3.84~V gives, for motor~1,
-$\mu=2.408$~rad/s/V, $T=0.26$~s and $\tau=0.06$~s; for motor~2 it gives $\mu=1.916$~rad/s/V, $T=0.25$~s and the same
-delay. The two motors are not identical, and the gain differs by about 20\,\%. Most of this delay actually comes
-from the filter (Section~\ref{sec:lab2-issues}), but we kept this model for the design, for the reasons explained
-there.
+\paragraph{Identified model.} The 63.2\,\% method applied to the step at 3.84~V gives:
+\begin{itemize}[nosep]
+  \item \textbf{Motor~1:} $\mu=2.408$~rad/s/V, $T=0.26$~s, $\tau=0.06$~s;
+  \item \textbf{Motor~2:} $\mu=1.916$~rad/s/V, $T=0.25$~s, $\tau=0.06$~s.
+\end{itemize}
+The two motors are not identical, and the gain differs by about 20\,\%. Most of the delay actually comes from the
+filter (Section~\ref{sec:lab2-issues}), but we kept this model for the design, for the reasons explained there.
 
-\paragraph{Ziegler--Nichols.} The open-loop rules \eqref{eq:lab2-zn} were evaluated on the 63.2\,\% estimates at
-$V_a=3.84$~V. For motor~1 this gives $K_p=1.620$ and $K_i=8.998$ ($T_i=0.18$~s); for motor~2 it gives $K_p=1.957$
-and $K_i=10.875$. As a cross-check we also computed the closed-loop variant of the method on the identified model:
-for motor~1 the critical frequency is the solution of $-\omega\tau-\arctan(\omega T)=-\pi$, which gives
-$\omega_c=28.4$~rad/s, $T_{cr}=0.221$~s and $K_{cr}=3.10$, so $K_p=1.394$, $T_i=0.184$~s and $K_i=7.56$. The two
-sets are close, a good consistency check; we chose the open-loop method because it uses only the measured step
-response. The same procedure applied to motor~2 gives $K_p=1.690$ and $K_i=9.20$ in the closed-loop variant.
-Table~\ref{tab:lab2-gains} summarises the gains stored in the firmware.
+\paragraph{Ziegler--Nichols.} Both identification methods were applied to all five steps; the open-loop rules
+\eqref{eq:lab2-zn} were then evaluated on the 63.2\,\% estimates at $V_a=3.84$~V. As a cross-check we also computed
+the closed-loop variant of the method on the identified model:
+\begin{itemize}[nosep]
+  \item \textbf{Motor~1:} open loop $K_p=1.620$, $T_i=0.18$~s, $K_i=8.998$; cross-check $\omega_c=28.4$~rad/s,
+    $T_{cr}=0.221$~s, $K_{cr}=3.10$, which gives $K_p=1.394$, $T_i=0.184$~s, $K_i=7.56$;
+  \item \textbf{Motor~2:} open loop $K_p=1.957$, $T_i=0.18$~s, $K_i=10.875$; cross-check $K_{cr}=3.76$,
+    $T_{cr}=0.220$~s.
+\end{itemize}
+The critical frequency for motor~1 is the solution of $-\omega\tau-\arctan(\omega T)=-\pi$. The two sets of gains
+are close, a good consistency check; the open-loop method was chosen because it uses only the measured step
+response. The open-loop gains are the ones stored in the firmware; Table~\ref{tab:lab2-gains} summarises them.
 
-\paragraph{Why Ziegler--Nichols.} We wanted a speed loop faster than the open-loop motor ($T\approx0.25$~s) and
-with no steady-state error. Ziegler--Nichols only needs the three parameters we had already identified, without any
-other experiment, and it was presented in the lectures. We know that it gives quite aggressive gains, so we checked
-the stability margins and the effect of the 6~V saturation in simulation (Section~\ref{sec:lab2-results}).
+\paragraph{Why Ziegler--Nichols.} We wanted a speed loop that is faster than the open-loop motor
+($T\approx0.25$~s) and has no steady-state error. We chose Ziegler--Nichols because it only needs the three parameters
+we had already identified, without any other experiment, and because it was presented in the lectures. We also know
+that this method gives quite aggressive gains, so we checked the stability margins and the effect of the 6~V
+saturation in simulation (Section~\ref{sec:lab2-results}).
 
 \begin{table}[H]
   \centering
@@ -398,7 +414,7 @@ the stability margins and the effect of the 6~V saturation in simulation (Sectio
 \end{table}
 
 \noindent The proportional gain is larger for motor~2 only because its static gain is smaller: the product
-$K_p\mu$ is similar for the two wheels, so the two loops have a comparable bandwidth. The controller is implemented
+$K_p\mu$ is similar for the two wheels, so the two loops have a similar response speed. The controller is implemented
 as a discrete PI with forward Euler integration, exactly as in the lecture:
 \begin{equation}
   u(k) = K_p\,e(k) + I(k), \qquad I(k) = I(k-1) + K_i\,T_s\,e(k) .
@@ -415,8 +431,9 @@ derivative had spikes of about 70~rad/s$^2$ and the tangent was completely wrong
 moved the start of the response to the right. With the 63.2\,\% method we found $\tau\approx0.05$--$0.06$~s on all
 five steps, which is very close to the group delay of the filter (0.08~s), so we suspected that most of this delay
 was not real. We analysed the 3.84~V step again in three ways that do not add delay: the 63.2\,\% method on the
-signal filtered with \texttt{filtfilt} (forward and backward, so the delays cancel), the 63.2\,\% method on the raw
-signal, and a least-squares fit on the raw signal. The results are in Table~\ref{tab:lab2-delay}.
+signal filtered with \texttt{filtfilt} (the same filter applied forward and then backward, so that the delays
+cancel), the 63.2\,\% method on the raw signal, and a least-squares fit on the raw signal. The results are in
+Table~\ref{tab:lab2-delay}.
 
 \begin{table}[H]
   \centering
@@ -449,18 +466,28 @@ Ziegler--Nichols needs a delay greater than zero, and with $\tau\approx0.01$~s i
 would saturate the 6~V output for almost any step. A model with more delay than the real motor should give less
 aggressive gains, and in Section~\ref{sec:lab2-results} we checked this on the fitted model.
 
-\paragraph{Tangent method versus 63.2\,\% method.} Both methods were applied to all five steps of both motors. The
+\paragraph{Tangent method versus 63.2\,\% method.} Both methods were applied to all five steps of both motors
+(Table~\ref{tab:lab2-identification} and Figure~\ref{fig:lab2-tangent}). The
 tangent method gives $T\approx0.27$--$0.40$~s, about 45\,\% larger than the 63.2\,\% method on the same filtered
 signal, and nearly twice the value of the least-squares fit on the raw data. The reason is that the filter reduces
-the maximum slope, and a smaller slope in \eqref{eq:lab2-tangent} gives a larger $T$. The tangent method is
-therefore correct in principle but biased by the filtering, and for this reason we used the 63.2\,\% estimates for
-the controller.
+the maximum slope, and a smaller slope in \eqref{eq:lab2-tangent} gives a larger $T$. The tangent method is therefore
+correct in principle but biased by the filtering, and for this reason we used the 63.2\,\%
+estimates for the controller.
+\begin{figure}[htbp]
+  \centering
+  \subfloat[Motor 1]{\includegraphics[width=0.49\textwidth]{tangent/tangent_graph_m1.png}}\hfill
+  \subfloat[Motor 2]{\includegraphics[width=0.49\textwidth]{tangent/tangent_graph_m2.png}}
+  \caption{Tangent method on the five filtered steps: response (blue), tangent at the point of maximum slope (green)
+  and steady-state level (red).}
+  \label{fig:lab2-tangent}
+\end{figure}
 
 \paragraph{Non-linearity of the motor.} The estimated gain is not constant: for motor~1 it grows from
-2.18~rad/s/V at 2~V to 2.74~rad/s/V at 6~V (+25\,\%), and the time constant from 0.22 to 0.27~s; motor~2 shows the
-same trend (from 1.77 to 2.32~rad/s/V). At low voltage the friction takes a larger part of the torque, so the speed
-per volt is lower. This is why the lecture suggests several operating points; since the gain varies with the
-voltage, the controller is designed at $V_a=3.84$~V.
+2.18~rad/s/V at 2~V to 2.74~rad/s/V at 6~V (+25\,\%), and the time constant from 0.22 to 0.27~s; motor~2
+shows the same overall trend (from 1.77 at 2~V to 2.32~rad/s/V at 6~V). We think that at low voltage the
+friction takes a larger part of the torque, so the speed per volt is lower. This is why the lecture suggests
+several operating points; since the gain varies with the voltage, the controller is designed at the chosen
+reference point $V_a=3.84$~V.
 
 \paragraph{Supply voltage.} The firmware declares \texttt{VBATT = 12}~V, which matches the bench power supply used
 in the laboratory. The motor is rated for about 6~V, so the duty cycle is limited to 50\,\% to apply at most 6~V
@@ -476,57 +503,67 @@ there: 10~rad/s needs 5.2~V in steady state, very close to the limit, so the out
 the settling time becomes 2.3~s; with anti-windup it is 0.7~s. The firmware will need the same correction in
 Laboratory~3, and the speed reference should stay well below the maximum speed of each motor.
 
-\paragraph{Time axis and lost packets.} A dropped packet does not create a gap, so the recording simply becomes
-shorter. With the blocking UART transmission inside the interrupt the margin is only 8.4~ms per period, so the
-packet rate is the first thing to check when the identification looks inconsistent.
-
 \subsection{Results and Graphical Analysis}
 \label{sec:lab2-results}
 
 Figure~\ref{fig:lab2-filter} shows the five-step experiment after filtering. The two wheels reach different speeds,
-as expected from the different gains, and the response of motor~1 is cleaner. The plateaus are flat, which confirms
-that three seconds are enough to reach the steady state (more than ten time constants); motor~2 shows a small
-oscillation on the plateau, whose frequency matches the rotation frequency of the wheel, so it is probably caused by
-a slight eccentricity of the wheel or of the gearbox.
+as expected from the different gains, and the response of motor~1 is cleaner. The plateaus are almost flat,
+which confirms that three seconds are enough to reach the steady state (more than ten time constants);
+motor~2 shows a small oscillation on the plateau, whose frequency matches the rotation frequency of the
+wheel, so it is probably caused by a slight eccentricity of the wheel or of the gearbox.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.62\textwidth]{figures/filtered_all.png}
+  \includegraphics[width=0.60\textwidth]{figures/filtered_all.png}
   \caption{Measured speeds of the two wheels, raw and filtered with $f_c=2$~Hz, during the five-step sequence.}
   \label{fig:lab2-filter}
 \end{figure}
 
-Table~\ref{tab:lab2-identification} collects the estimates for both motors at the five amplitudes. The gain
-increases with the amplitude, while the delay is essentially constant; the 63.2\,\% method gives the same time
-constant for the last two steps of motor~1, which suggests that the motor is close to saturation there.
+\noindent Table~\ref{tab:lab2-identification} collects the estimates for both motors at the five amplitudes,
+with both methods. The gain increases with the amplitude, while the delay is essentially constant; the
+63.2\,\% method gives the same time constant for the last two steps of motor~1, which suggests that the motor
+is close to saturation there.
 
 \begin{table}[H]
   \centering
-  \small
-  \setlength{\tabcolsep}{4pt}
-  \begin{tabular}{@{}cccccccc@{}}
+  \scriptsize
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{@{}cc|cccccc|cccccc@{}}
     % tex-fmt: off
-    Step & $V_a$ [V] & $f_{\infty,1}$ & $\mu_1$ & $T_{63,1}$ & $f_{\infty,2}$ & $\mu_2$ & $T_{63,2}$ \\
+                                        &           & \multicolumn{6}{c|}{Motor 1} & \multicolumn{6}{c}{Motor 2} \\
+    \cmidrule(lr){3-8}\cmidrule(lr){9-14}
+    Step                                & $V_a$ [V] & $f_\infty$ & $\mu$ & $T_{63}$ & $\tau_{63}$ & $T_{tan}$ & $\tau_{tan}$ & $f_\infty$ & $\mu$ & $T_{63}$ & $\tau_{63}$ & $T_{tan}$ & $\tau_{tan}$ \\
     \midrule
-    1    & 2.00      & 4.36           & 2.181   & 0.22       & 3.54           & 1.769   & 0.20       \\
-    2    & 3.00      & 6.54           & 2.180   & 0.22       & 5.16           & 1.718   & 0.24       \\
-    3    & 3.84      & 9.25           & 2.408   & 0.26       & 7.36           & 1.916   & 0.25       \\
-    4    & 5.00      & 13.12          & 2.625   & 0.27       & 11.06          & 2.212   & 0.27       \\
-    5    & 6.00      & 16.43          & 2.739   & 0.27       & 13.94          & 2.324   & 0.26       \\
+    1                                   & 2.00      & 4.36       & 2.181 & 0.22     & 0.050       & 0.318     & 0.039        & 3.54       & 1.769 & 0.20     & 0.050       & 0.274     & 0.039        \\
+    2                                   & 3.00      & 6.54       & 2.180 & 0.22     & 0.060       & 0.325     & 0.042        & 5.16       & 1.718 & 0.24     & 0.060       & 0.318     & 0.043        \\
+    3                                   & 3.84      & 9.25       & 2.408 & 0.26     & 0.060       & 0.377     & 0.048        & 7.36       & 1.916 & 0.25     & 0.060       & 0.372     & 0.043        \\
+    4                                   & 5.00      & 13.12      & 2.625 & 0.27     & 0.060       & 0.382     & 0.048        & 11.06      & 2.212 & 0.27     & 0.060       & 0.373     & 0.046        \\
+    5                                   & 6.00      & 16.43      & 2.739 & 0.27     & 0.060       & 0.397     & 0.047        & 13.94      & 2.324 & 0.26     & 0.060       & 0.380     & 0.046        \\
     \midrule
-    mean & --        & --             & 2.427   & 0.248      & --             & 1.988   & 0.244      \\
+    mean                                & --        & --         & 2.427 & 0.248    & 0.058       & 0.360     & 0.045        & --         & 1.988 & 0.244    & 0.058       & 0.343     & 0.044        \\
+    median                              & --        & --         & 2.408 & 0.260    & 0.060       & 0.377     & 0.048        & --         & 1.916 & 0.250    & 0.060       & 0.372     & 0.043        \\
     \bottomrule
     % tex-fmt: on
   \end{tabular}
-  \caption{Identification of the two motors with the 63.2\,\% method. Speeds in rad/s, gains in rad/s/V, times in
-  s; $\tau_{63}$ is 0.05--0.06~s for every step. The tangent method gives a time constant about 45\,\% larger.}
+  \caption{Identification of both motors at the five amplitudes with the 63.2\,\% method and the tangent method.
+  $f_\infty$ in rad/s, $\mu$ in rad/s/V and all times in s.}
   \label{tab:lab2-identification}
 \end{table}
 
-The model follows the five transients well when it is driven by the recorded voltage. The steady-state speed is
-slightly overestimated at 2~V and 3~V because a single linear gain cannot reproduce the friction at low speed. This
-is the expected effect of the non-linearity described above and it is the reason why the model is used near its
-operating point.
+\begin{wrapfigure}{r}{0.40\textwidth}
+  \vspace{-33pt}
+  \includegraphics[width=0.40\textwidth]{figures/open-loop_simulation.png}
+  \caption{Open-loop validation: measured speed of motor~1 with $G(s)$ and $P(s)$.}
+  \label{fig:lab2-openloop}
+  \vspace{-10pt}
+\end{wrapfigure}
+
+\noindent Figure~\ref{fig:lab2-openloop} compares the measured speed with the two theoretical models, driven
+by the recorded voltage. The model follows the five transients well, and the difference between $G$ and $P$
+is small, which confirms that the delay is not the dominant term. At 3.84~V the measured speed and the two
+models are almost identical, so we decided to use the parameters identified at this voltage for the design. At
+2~V and 3~V the steady-state speed is slightly overestimated, because a single linear gain cannot reproduce the
+friction at low speed.
 
 \subsubsection{Drive modes and direction of rotation}
 \label{sec:lab2-modes}
@@ -554,23 +591,31 @@ Table~\ref{tab:lab2-modes} gives the values at the operating point.
   \label{tab:lab2-modes}
 \end{table}
 
-\paragraph{Coast versus brake.} In coast mode the same commanded voltage gives about twice the speed, and the
-parameters change a lot with the amplitude: for motor~1 the gain goes from 3.8 up to 5.1 and then down to
-3.3~rad/s/V, and the time constant goes from 0.73 to 0.30~s; at 2~V motor~2 almost does not move ($\mu=0.94$). In
-coast mode the motor is disconnected during the off-time and keeps turning by inertia, so the average voltage on
-the motor depends also on the back-EMF, that is on the speed. For the same reason the wheel slows down more slowly
-and the time constant is longer. With this behaviour a single first-order model does not work over the whole range,
-while in brake mode the parameters change by at most 25\,\%. This is the main reason why we used brake mode. A PI
-tuned on the brake model would also be more aggressive in coast mode, because there the gain of the motor is about
-twice as large.
+\begin{wrapfigure}{r}{0.50\textwidth}
+  \vspace{-12pt}
+  \includegraphics[width=0.49\textwidth]{figures/params_vs_voltage.png}
+  \caption{Gain and time constant versus step amplitude for the brake and coast recordings.}
+  \label{fig:lab2-params}
+  \vspace{-5pt}
+\end{wrapfigure}
+
+\paragraph{Coast versus brake.} As shown in Figure~\ref{fig:lab2-params}, coast mode produces much higher
+steady-state gains than brake mode, but the parameters vary strongly with the input voltage. For Motor~1, the
+gain $\mu$ rises from $3.8$ to $5.1~\mathrm{rad/s/V}$ before dropping to $3.3~\mathrm{rad/s/V}$, while the
+time constant $T$ decreases steadily from $0.73$ to $0.30~\mathrm{s}$. Motor~2 behaves differently at low
+voltage: at $2~\mathrm{V}$, static friction almost prevents it from moving ($\mu = 0.94~\mathrm{rad/s/V}$),
+and its time constant peaks around $3.8~\mathrm{V}$ ($T = 0.58~\mathrm{s}$). Physically, this happens because
+the motor is disconnected during the PWM off-time and keeps spinning by inertia; the average voltage
+therefore depends on the back-EMF, which slows the wheel down gradually and increases $T$. Because a single
+linear model cannot capture such wide variations, we chose brake mode, where both $\mu$ and $T$ remain nearly
+flat across the entire voltage range (changing by less than $25\,\%$).
 
 \paragraph{Forward versus reverse.} In reverse the gain is about 20--25\,\% lower for both motors at almost every
-amplitude, while the time constant is almost the same. We first thought it could be a problem of that single
-acquisition, so we also looked at the crossed recording: at 3.84~V it gives $\mu=2.30$ for motor~1 and $\mu=1.53$
-for motor~2, very close to the forward and reverse values. The difference is repeatable, and we think it comes from
-the motors themselves, for example friction in the gearbox that depends on the direction. For the controller this
-means that with negative speed references the loop gain $K_p\mu$ is about 20\,\% lower, so the response should be a
-bit slower but still without steady-state error thanks to the integral action.
+amplitude (the ratio reverse/forward is between 0.67 and 0.80 for motor~1 and between 0.62 and 0.85 for motor~2),
+while the time constant is almost the same. The difference is repeatable, and we think it comes from the motors
+themselves (for example friction in the gearbox that depends on the direction). For the controller this means that
+with negative speed references the loop gain $K_p\mu$ is about 20\,\% lower, so the response should be a bit slower
+but still without steady-state error thanks to the integral action.
 
 \subsubsection{Closed-loop analysis}
 
@@ -609,41 +654,40 @@ the real motor. Results are in Table~\ref{tab:lab2-cl} and Figure~\ref{fig:lab2-
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.75\textwidth]{figures/closed_loop_both.png}
-  \caption{Simulated closed-loop response to a 10~rad/s step for both motors: speed (top) and control action
-    (bottom), with plain saturation and with anti-windup on the design model, and with anti-windup on the fitted
-  model.}
+  \includegraphics[width=0.48\textwidth]{figures/closed_loop_m1.png}\hfill
+  \includegraphics[width=0.48\textwidth]{figures/closed_loop_m2.png}
+  \caption{Simulated closed-loop response to a 10~rad/s step: motor~1 (left) and motor~2 (right), speed and control
+  action, with plain saturation, with anti-windup on the design model and with anti-windup on the fitted model.}
   \label{fig:lab2-closedloop}
 \end{figure}
 
-On the design model the Ziegler--Nichols gains give low margins (about $31^\circ$ and 4.4~dB), as expected for this
-method: without saturation the step would have an overshoot of 65\,\%. With the 6~V limit, however, the saturation
-dominates the transient. With plain saturation the integral winds up and the overshoot is 35\,\% for motor~1; for
-motor~2, which needs 5.2~V in steady state, the output stays saturated for 1.8~s and the response settles only
-after 2.3~s. With anti-windup both motors reach 10~rad/s without overshoot in 0.6--0.7~s, which is about half of
-the open-loop settling time ($4T\approx1$~s), and the control action settles at $10/\mu$ (4.15~V and 5.2~V). On the
-fitted model, which has less delay, the same gains give phase margins of $66$--$77^\circ$. Since the fitted model
-should be closer to the real motors, we expect the real system to be at least as well damped as our simulation.
-Among the versions we simulated, the PI with anti-windup gives the best response.
+\noindent On the design model the Ziegler--Nichols gains give low margins (about $31^\circ$ and 4.4~dB), as
+expected for this method: without saturation the step would have a 65\,\% overshoot. With the 6~V limit,
+however, the saturation dominates: with plain saturation the integral winds up and the overshoot is 35\,\%
+for motor~1, while motor~2 (5.2~V in steady state) stays saturated for 1.8~s and settles only after 2.3~s.
+With anti-windup both motors reach 10~rad/s without overshoot in 0.6--0.75~s, that is 60--70\,\% of the
+open-loop settling time ($4T\approx1$~s), and the control action settles at $10/\mu$ (4.15~V and 5.2~V). On
+the fitted model, which has less delay, the same gains give phase margins of $66$--$77^\circ$, so we expect
+the real system to be at least as well damped as our simulation. The PI with anti-windup gives the best
+response of the versions we simulated.
 
 \subsection{Conclusions}
 
-In this laboratory we identified both motors in open loop with an automatic sequence of five voltage steps. With the
-63.2\,\% method on the filtered speed, the first-order model at $V_a=3.84$~V is $\mu=2.41$~rad/s/V, $T=0.26$~s,
-$\tau=0.06$~s for motor~1 and $\mu=1.92$~rad/s/V, $T=0.25$~s, $\tau=0.06$~s for motor~2: the two motors have
-similar dynamics, but the gain of motor~2 is about 20\,\% lower. The tangent method gave the right order of
-magnitude but a time constant about 45\,\% larger, because it depends on the derivative, which is sensitive both to
-the noise and to the delay of the filter. By fitting the model on the raw data we also found that most of the
-identified delay was introduced by our filter: the real delay is about one sample and the real time constant about
-0.2~s.
+In this laboratory we identified both motors in open loop, with an automatic sequence of five voltage steps and
+the 63.2\,\% method on the filtered speed. The resulting first-order model at the reference voltage of 3.84~V
+describes the two motors with similar dynamics, and the gain of motor~2 is about 20\,\% lower than that of
+motor~1. The tangent method gave the right order of magnitude but a clearly longer time constant, because it
+relies on the derivative of the response, which is sensitive to the noise and to the filter delay. Fitting the
+model on the raw data also showed that most of the identified delay came from our filter, not from the motor: the
+real delay is only about one sample, and the real time constant is shorter than the filtered estimate.
 
-Comparing the recordings, we saw that brake mode is much closer to a linear system than coast mode, where the gain
-is about twice as large and changes a lot with the amplitude, and that the gain in reverse is 20--25\,\% lower than
-in forward. The gain also grows by about 25\,\% between 2~V and 6~V, so the linear model is valid only around its
-operating point. With Ziegler--Nichols we obtained $K_p=1.62$, $K_i=9.00$ for motor~1 and $K_p=1.96$,
-$K_i=10.87$ for motor~2. In simulation the controller is fast, but the 6~V saturation causes integral wind-up; with
-an anti-windup based on conditional integration both motors reach a 10~rad/s reference without overshoot in about
-0.6--0.7~s. The most important lesson is how much the measurement chain (quantization, counter wrap-around,
-filtering) affects the identification, and that the result must always be checked against the data.
+\smallskip
+\noindent Brake mode behaves much more like a linear system than coast mode, where the gain is about twice as
+large and changes a lot with the amplitude; in reverse the gain is about 20\,\% lower at the operating point. We
+tuned the PI gains with Ziegler--Nichols, because it only needs the parameters we had already identified. In
+simulation the controller is fast, but the 6~V saturation causes integral wind-up; adding an anti-windup based on
+conditional integration, both motors reach the reference without overshoot in less than a second. The most
+important lesson is how much the measurement chain (quantization, counter wrap-around, filtering) affects the
+identification, and that the result must always be checked against the data.
 
 \end{document}
