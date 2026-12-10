@@ -174,6 +174,16 @@ static float clamp_speed(float speed) {
   return speed;
 }
 
+/* single stop path, shared by keypad 'D', the logging-off edge and the
+ * line-sensor timeout: drop every speed reference and clear the PI state */
+static void stop_motors(void) {
+  w_target_1 = 0.0f;
+  w_target_2 = 0.0f;
+  w_target_global = 0.0f;
+  reset_PI1 = true; /* I1 = 0 */
+  reset_PI2 = true; /* I2 = 0 */
+}
+
 /* parses keypad characters to select target motor ('A','B','C'),
  * stop ('D'), set sign/reset ('*'), or confirm speed ('#');
  * custom logic adapted from lab1 */
@@ -203,9 +213,7 @@ static void updateSpeedReference(char key) {
     break;
 
   case 'D': /* immediate stop (0 rad/s) */
-    w_target_1 = 0.0f;
-    w_target_2 = 0.0f;
-    w_target_global = 0.0f;
+    stop_motors();
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
@@ -415,7 +423,7 @@ static uint8_t line_read(bool* ok) {
   uint8_t now;
 
   *ok = false;
-  if (HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR1 << 1, REG_DATA_B, 1, &now, 1, 1) == HAL_OK) {
+  if (HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR1 << 1, REG_DATA_B, 1, &now, 1, 2) == HAL_OK) {
     last = now;
     *ok = true;
   }
@@ -520,6 +528,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     static float w1_ref = 0.0f;
     static float w2_ref = 0.0f;
     static uint8_t line_fail = 0;
+    static bool logging_active = false;
     bool line_ok;
 
     /* line sensor reading */
@@ -527,11 +536,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     line_following(line_measured); // dumb line controller
 
     if (logger.tx_enable) {
+      logging_active = true;
+
       if (w_target_global != 0 && (line_ok == false || line_measured == 0)) {
         if (++line_fail >= 200) { /* 2000 ms without a valid sample */
-          w_target_1 = 0.0f;
-          w_target_2 = 0.0f;
-          w_target_global = 0.0f;
+          stop_motors();          /* fault stop: same path as keypad 'D' */
           line_fail = 200;
         }
       } else
@@ -540,12 +549,15 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       w1_ref = w_target_1;
       w2_ref = w_target_2;
     } else {
+      /* stop once on the logging -> idle edge; a speed typed afterwards is
+       * kept and applied at the next start (explicit operator choice) */
+      if (logging_active) {
+        stop_motors();
+        logging_active = false;
+      }
       w1_ref = 0.0f;
       w2_ref = 0.0f;
-      w_target_1 = 0.0f;
-      w_target_2 = 0.0f;
-      reset_PI1 = true; /* I1 = 0 */
-      reset_PI2 = true; /* I2 = 0 */
+      line_fail = 0;
     }
 
     /* PI controller implentation */

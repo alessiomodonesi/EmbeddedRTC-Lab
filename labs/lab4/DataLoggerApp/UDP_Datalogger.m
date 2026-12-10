@@ -10,7 +10,7 @@
 localUdpPort = 5000;
 remoteUdpPort = 9090;
 remoteIpAddress = "192.168.4.1";
-packetSpec = {'2*single', '2*single', '2*single', '4*uint8'};
+packetSpec = {'2*single', '2*single', '2*single', '2*uint8'};
 baudRate = 115200;
 
 %   configure scopes
