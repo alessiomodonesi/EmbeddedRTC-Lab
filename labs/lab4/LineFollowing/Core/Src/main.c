@@ -541,7 +541,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       if (w_target_global != 0 && (line_ok == false || line_measured == 0)) {
         if (++line_fail >= 200) { /* 2000 ms without a valid sample */
           stop_motors();          /* fault stop: same path as keypad 'D' */
-          line_fail = 200;
+          line_fail = 200;        /* prevent uint8_t overflow (max 255) */
         }
       } else
         line_fail = 0;
