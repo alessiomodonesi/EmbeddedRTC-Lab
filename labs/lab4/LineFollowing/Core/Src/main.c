@@ -69,6 +69,12 @@
 #define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
 #define W_MAX 14.0f    /* maximum safety limit in rad/s */
 #define W_MIN -11.0f   /* minimum safety limit in rad/s */
+
+/* photodiodes bitmasks (0 = leftmost, 7 = rightmost) */
+#define MASK_BIT0 0b00000001u
+#define MASK_BIT1 0b00000010u
+#define MASK_BIT6 0b01000000u
+#define MASK_BIT7 0b10000000u
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -111,11 +117,11 @@ const char keypadLayout[4][4] = {
   { '1', '2', '3', 'A' }
 };
 
+/* reference only for the dumb line following controller,
+ * DON'T USE IT INSIDE PI CONTROLLERS */
+volatile float w_target_global = W_DEFAULT;
 volatile float w_target_1 = W_DEFAULT;
 volatile float w_target_2 = W_DEFAULT;
-/* reference only for the dumb line following controller, DON'T USE IT INSIDE PI
- * CONTROLLERS */
-volatile float w_target_global = W_DEFAULT;
 
 /* variables for composing the number via the keypad */
 static int32_t typed_val = 0;    // digits typed so far
@@ -436,18 +442,34 @@ static uint8_t line_read(bool* ok) {
  * w2 = left wheel
  */
 static void line_following(uint8_t measure) {
-  uint8_t leftmost = (measure & 0b00000001) != 0;
-  uint8_t rightmost = (measure & 0b10000000) != 0;
+  uint8_t leftmost = (measure & MASK_BIT0) != 0;
+  uint8_t rightmost = (measure & MASK_BIT7) != 0;
+
+  /* conflict: both outer sensors are active -> check the adjacent bits to resolve it */
+  if (leftmost && rightmost) {
+    uint8_t inner_left = (measure & MASK_BIT1) != 0;
+    uint8_t inner_right = (measure & MASK_BIT6) != 0;
+
+    if (inner_left && !inner_right) {
+      rightmost = 0; /* bit 7 was noise */
+    } else if (inner_right && !inner_left) {
+      leftmost = 0; /* bit 0 was noise */
+    } else {
+      /* unlikely case (both 1 or both 0): ignore both sides for safety */
+      leftmost = 0;
+      rightmost = 0;
+    }
+  }
 
   data.lx_most = leftmost;
   data.rx_most = rightmost;
 
   if (leftmost) { /* the robot has drifted too far left */
-    w_target_1 = clamp_speed(w_target_global * 1.3);
-    w_target_2 = clamp_speed(w_target_global * 0.7);
+    w_target_1 = clamp_speed(w_target_global * 1.3f);
+    w_target_2 = clamp_speed(w_target_global * 0.7f);
   } else if (rightmost) { /* the robot has drifted too far right */
-    w_target_2 = clamp_speed(w_target_global * 1.3);
-    w_target_1 = clamp_speed(w_target_global * 0.7);
+    w_target_2 = clamp_speed(w_target_global * 1.3f);
+    w_target_1 = clamp_speed(w_target_global * 0.7f);
   } else { /* the robot is going straight forward */
     w_target_1 = w_target_global;
     w_target_2 = w_target_global;
@@ -538,10 +560,14 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     if (logger.tx_enable) {
       logging_active = true;
 
-      if (w_target_global != 0 && (line_ok == false || line_measured == 0)) {
-        if (++line_fail >= 200) { /* 2000 ms without a valid sample */
-          stop_motors();          /* fault stop: same path as keypad 'D' */
-          line_fail = 200;        /* prevent uint8_t overflow (max 255) */
+      if (w_target_global != 0.0f) {                  /* if the Turtlebot is moving */
+        if (line_ok == false || line_measured == 0) { /* AND the sensor is not OK OR is blind */
+          if (++line_fail >= 200) {                   /* 2000 ms without a valid sample */
+            stop_motors();                            /* fault stop: same path as keypad 'D' */
+            line_fail = 200;                          /* prevent uint8_t overflow (max 255) */
+          }
+        } else {
+          line_fail = 0;
         }
       } else
         line_fail = 0;
