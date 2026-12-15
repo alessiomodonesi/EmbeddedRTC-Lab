@@ -57,8 +57,8 @@ we start with a conservative value (1 or 2) to then fine tune it in the lab
 #define DUTY2V ((float)VBATT / (TIM8_ARR_VALUE + 1))
 
 #define RPM2RADS 2 * M_PI / 60
-#define ENC_PPR 3840.0f /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
-#define DUTY_MAX 0.9f
+#define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
+#define DUTY_MAX 0.9f                     /* max voltage = 7.4V * 0.9 = 6.66V */
 #define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
 
 #define MODE_COAST 0 /* Forward/Coast (fast decay) */
@@ -81,15 +81,13 @@ we start with a conservative value (1 or 2) to then fine tune it in the lab
 #define WHEELS_RADIUS 0.034f
 #define WHEELS_DISTANCE 0.165f
 
-/*
-weight of every bit of the line sensor, used to compute the yaw_error.
-Since (N - 1) = 3.5, P = 0.008m and
--> lambda_n = {[(N - 1) / 2] - n} * P with n = 0, ..., N-1
--> lambda_n = (3.5 + n) * 0.008 -> lambda_n = (7 - 2n) * 0.004
--> for efficiency i save all the (7 - 2n) pre-calculated terms in an int8_t array
-*/
+/* weight of every bit of the line sensor, used to compute the yaw_error.
+ * since (N - 1) = 3.5, P = 0.008m and
+ * -> lambda_n = {[(N - 1) / 2] - n} * P with n = 0, ..., N-1
+ * -> lambda_n = (3.5 + n) * 0.008 -> lambda_n = (7 - 2n) * 0.004
+ * -> for efficiency i save all the (7 - 2n) pre-calculated terms in an int8_t array
+ */
 static const int8_t LINE_SENSOR_WEIGHTS[8] = { 7, 5, 3, 1, -1, -3, -5, -7 };
-
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -177,7 +175,7 @@ struct datalog {
   float w1, w2; /* wheel angular speed [rad/s] */
   float u1, u2; /* applied voltage [V]         */
 
-  /* plot for the line following*/
+  /* plot for the line following */
   float w1_target, w2_target; /* references fed to PI1/PI2 */
   float yaw_error;            /* e_sl / H [rad] */
 } data;
@@ -489,18 +487,16 @@ static float yaw_controller(float yaw_error) {
 }
 
 static void set_target_speeds(float target_yaw) {
-  /*
-  w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
-  Since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius
+  /* w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
+   * since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius
 
-  w_l = V_l / wheel_radius = (V_center_of_mass - yaw * wheel_distance / 2) / wheel_radius
-  Since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius
-  */
-  w_target_1 = w_target_global + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS;
-  w_target_1 = clamp_speed(w_target_1);
-
-  w_target_2 = w_target_global - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS;
-  w_target_2 = clamp_speed(w_target_2);
+   * w_l = V_l / wheel_radius = (V_center_of_mass - yaw * wheel_distance / 2) / wheel_radius
+   * since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius
+   */
+  if (w_target_global != 0) {
+    w_target_1 = clamp_speed(w_target_global + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
+    w_target_2 = clamp_speed(w_target_global - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
+  }
 }
 
 /* motor 1 controller */

@@ -46,13 +46,13 @@
 #define KI2 10.8747
 #define K_AWD2 0.4242591
 
-#define VBATT 7.0 /* PSU max voltage */
+#define VBATT 7.4 /* PSU max voltage */
 #define V2DUTY ((float)(TIM8_ARR_VALUE + 1) / VBATT)
 #define DUTY2V ((float)VBATT / (TIM8_ARR_VALUE + 1))
 
 #define RPM2RADS 2 * M_PI / 60
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
-#define DUTY_MAX 0.9f
+#define DUTY_MAX 0.9f                     /* max voltage = 7.4V * 0.9 = 6.66V */
 #define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
 
 #define MODE_COAST 0 /* Forward/Coast (fast decay) */
@@ -170,7 +170,7 @@ struct datalog {
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
 
-/* Clamp the speed between 2 thresholds */
+/* clamp the speed between 2 thresholds */
 static float clamp_speed(float speed) {
   if (speed > W_MAX) // forward
     return W_MAX;
@@ -480,11 +480,11 @@ static void line_following(uint8_t measure) {
   /* measure == 0 means line lost, keep last_side and keep turning towards it */
 
   if (last_side < 0) { /* line on the left -> robot drifted right -> turn left */
-    w_target_1 = clamp_speed(w_target_global * (1.0 + w_target_global/7.0));
-    w_target_2 = clamp_speed(w_target_global * (1.0 - w_target_global/7.0));
+    w_target_1 = clamp_speed(w_target_global * (1.0 + w_target_global / 7.0));
+    w_target_2 = clamp_speed(w_target_global * (1.0 - w_target_global / 7.0));
   } else if (last_side > 0) { /* line on the right -> robot drifted left -> turn right */
-    w_target_2 = clamp_speed(w_target_global * (1.0 + w_target_global/7.0));
-    w_target_1 = clamp_speed(w_target_global * (1.0 - w_target_global/7.0));
+    w_target_2 = clamp_speed(w_target_global * (1.0 + w_target_global / 7.0));
+    w_target_1 = clamp_speed(w_target_global * (1.0 - w_target_global / 7.0));
   } else { /* line centred (or lost from the centre) then go straight */
     w_target_1 = w_target_global;
     w_target_2 = w_target_global;
