@@ -464,13 +464,28 @@ static void line_following(uint8_t measure) {
   data.lx_most = leftmost;
   data.rx_most = rightmost;
 
-  if (leftmost) { /* the robot has drifted too far left */
+  /* memory of the side where the line was last seen
+   * -1 = left edge, +1 = right edge, 0 = centre (inner sensors) */
+  static int8_t last_side = 0;
+
+  if (w_target_global == 0.0f) {
+    last_side = 0; /* robot stopped: forget the old side, start fresh */
+  } else if (leftmost) {
+    last_side = -1;
+  } else if (rightmost) {
+    last_side = +1;
+  } else if (measure != 0) {
+    last_side = 0; /* line back under the inner sensors */
+  }
+  /* measure == 0 means line lost, keep last_side and keep turning towards it */
+
+  if (last_side < 0) { /* line on the left -> robot drifted right -> turn left */
     w_target_1 = clamp_speed(w_target_global * 1.3f);
     w_target_2 = clamp_speed(w_target_global * 0.7f);
-  } else if (rightmost) { /* the robot has drifted too far right */
+  } else if (last_side > 0) { /* line on the right -> robot drifted left -> turn right */
     w_target_2 = clamp_speed(w_target_global * 1.3f);
     w_target_1 = clamp_speed(w_target_global * 0.7f);
-  } else { /* the robot is going straight forward */
+  } else { /* line centred (or lost from the centre) then go straight */
     w_target_1 = w_target_global;
     w_target_2 = w_target_global;
   }
