@@ -46,13 +46,19 @@
 #define KI2 10.8747
 #define K_AWD2 0.4242591
 
-#define VBATT 7.0 /* PSU max voltage */
+/*
+conservative KP for the yaw_controller (P-controller).
+we start with a conservative value (1 or 2) to then fine tune it in the lab
+*/
+#define KP_YAW 1
+
+#define VBATT 12.0 /* PSU max voltage */
 #define V2DUTY ((float)(TIM8_ARR_VALUE + 1) / VBATT)
 #define DUTY2V ((float)VBATT / (TIM8_ARR_VALUE + 1))
 
 #define RPM2RADS 2 * M_PI / 60
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
-#define DUTY_MAX 0.9f
+#define DUTY_MAX 0.5f                     /* lab requirement: duty <= 50 % (6 V on 12 V) */
 #define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
 
 #define MODE_COAST 0 /* Forward/Coast (fast decay) */
@@ -67,14 +73,23 @@
 
 /* speed reference */
 #define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
-#define W_MAX 14.0f    /* maximum safety limit in rad/s */
-#define W_MIN 1.5f     /* minimum safety limit in rad/s */
 
-/* photodiodes bitmasks (0 = leftmost, 7 = rightmost) */
-#define MASK_BIT0 0b00000001u
-#define MASK_BIT1 0b00000010u
-#define MASK_BIT6 0b01000000u
-#define MASK_BIT7 0b10000000u
+// additional constants to align with dumb line follower
+#define W_MAX 14.0f  /* maximum safety limit in rad/s */
+#define W_MIN -11.0f /* minimum safety limit in rad/s */
+
+#define WHEELS_RADIUS 0.034f
+#define WHEELS_DISTANCE 0.165f
+
+/*
+weight of every bit of the line sensor, used to compute the yaw_error.
+Since (N - 1) = 3.5, P = 0.008m and
+-> lambda_n = {[(N - 1) / 2] - n} * P with n = 0, ..., N-1
+-> lambda_n = (3.5 + n) * 0.008 -> lambda_n = (7 - 2n) * 0.004
+-> for efficiency i save all the (7 - 2n) pre-calculated terms in an int8_t array
+*/
+static const int8_t LINE_SENSOR_WEIGHTS[8] = { 7, 5, 3, 1, -1, -3, -5, -7 };
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -117,11 +132,13 @@ const char keypadLayout[4][4] = {
   { '1', '2', '3', 'A' }
 };
 
-/* reference only for the dumb line following controller,
- * DON'T USE IT INSIDE PI CONTROLLERS */
-volatile float w_target_global = W_DEFAULT;
 volatile float w_target_1 = W_DEFAULT;
 volatile float w_target_2 = W_DEFAULT;
+
+volatile float w_target_global = W_DEFAULT;
+
+/* speed of the TBot (e.g. as a point mass) v = w_target_global * wheels_radius */
+// volatile float v_center_of_mass = W_DEFAULT * WHEELS_RADIUS;
 
 /* variables for composing the number via the keypad */
 static int32_t typed_val = 0;    // digits typed so far
@@ -160,17 +177,15 @@ static void MX_TIM6_Init(void);
 struct datalog {
   float w1, w2; /* wheel angular speed [rad/s] */
   float u1, u2; /* applied voltage [V]         */
-  // float p1, i1; /* logging of PI1 parameters   */
-  // float p2, i2; /* logging of PI2 parameters   */
 
-  /* plot for the line following */
-  float w1_target, w2_target;
-  uint8_t lx_most, rx_most;
+  /* plot for the line following*/
+  float w1_target, w2_target; /* references fed to PI1/PI2 */
+  float yaw_error; /* e_sl / H [rad]*/
 } data;
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
 
-/* Clamp the speed between 2 thresholds */
+// Clamp the speed between 2 thresholds
 static float clamp_speed(float speed) {
   if (speed > W_MAX) // forward
     return W_MAX;
@@ -180,12 +195,13 @@ static float clamp_speed(float speed) {
   return speed;
 }
 
+
 /* single stop path, shared by keypad 'D', the logging-off edge and the
  * line-sensor timeout: drop every speed reference and clear the PI state */
 static void stop_motors(void) {
+  w_target_global = 0.0f;
   w_target_1 = 0.0f;
   w_target_2 = 0.0f;
-  w_target_global = 0.0f;
   reset_PI1 = true; /* I1 = 0 */
   reset_PI2 = true; /* I2 = 0 */
 }
@@ -441,54 +457,53 @@ static uint8_t line_read(bool* ok) {
  * w1 = right wheel
  * w2 = left wheel
  */
-static void line_following(uint8_t measure) {
-  uint8_t leftmost = (measure & MASK_BIT0) != 0;
-  uint8_t rightmost = (measure & MASK_BIT7) != 0;
 
-  /* conflict: both outer sensors are active -> check the adjacent bits to resolve it */
-  if (leftmost && rightmost) {
-    uint8_t inner_left = (measure & MASK_BIT1) != 0;
-    uint8_t inner_right = (measure & MASK_BIT6) != 0;
+static float compute_yaw_error(uint8_t line_measurement) {
+  /* compute the yaw error using the approximation: yaw_error = arctan( e_sl / H ) */
+  float e_sl = 0.0f;
+  uint8_t counter = 0;
 
-    if (inner_left && !inner_right) {
-      rightmost = 0; /* bit 7 was noise */
-    } else if (inner_right && !inner_left) {
-      leftmost = 0; /* bit 0 was noise */
-    } else {
-      /* unlikely case (both 1 or both 0): ignore both sides for safety */
-      leftmost = 0;
-      rightmost = 0;
+  /* compute e_sl*/
+  for (uint8_t n = 0; n < 8; n++) {
+    if ((line_measurement >> n) & 1U) {       // the n-th bit in line_measurement == 1
+      e_sl += LINE_SENSOR_WEIGHTS[n] * 0.004; // add the weight related to the n-th bit
+      counter++;
     }
   }
-
-  data.lx_most = leftmost;
-  data.rx_most = rightmost;
-
-  /* memory of the side where the line was last seen
-   * -1 = left edge, +1 = right edge, 0 = centre (inner sensors) */
-  static int8_t last_side = 0;
-
-  if (w_target_global == 0.0f) {
-    last_side = 0; /* robot stopped: forget the old side, start fresh */
-  } else if (leftmost) {
-    last_side = -1;
-  } else if (rightmost) {
-    last_side = +1;
-  } else if (measure != 0) {
-    last_side = 0; /* line back under the inner sensors */
+  if (counter > 0) {
+    e_sl /= counter; // normalize e_sl
+  } else {
+    return 0.0f; // avoid 0/0 division, fallback value
   }
-  /* measure == 0 means line lost, keep last_side and keep turning towards it */
 
-  if (last_side < 0) { /* line on the left -> robot drifted right -> turn left */
-    w_target_1 = clamp_speed(w_target_global * (1.0 + w_target_global/7.0));
-    w_target_2 = clamp_speed(w_target_global * (1.0 - w_target_global/7.0));
-  } else if (last_side > 0) { /* line on the right -> robot drifted left -> turn right */
-    w_target_2 = clamp_speed(w_target_global * (1.0 + w_target_global/7.0));
-    w_target_1 = clamp_speed(w_target_global * (1.0 - w_target_global/7.0));
-  } else { /* line centred (or lost from the centre) then go straight */
-    w_target_1 = w_target_global;
-    w_target_2 = w_target_global;
-  }
+  /*
+   * un-approximated version
+   * float yaw_error = atanf(e_sl/ 0.085);
+   */
+  float yaw_error = e_sl / 0.085; // approximated version
+
+  return yaw_error;
+}
+
+/* P controller for determining the target yaw */
+static float yaw_controller(float yaw_error) {
+  float P = KP_YAW * yaw_error;
+  return P;
+}
+
+static void set_target_speeds(float target_yaw) {
+  /*
+  w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
+  Since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius
+
+  w_l = V_l / wheel_radius = (V_center_of_mass - yaw * wheel_distance / 2) / wheel_radius
+  Since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius
+  */
+  w_target_1 = w_target_global + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS;
+  w_target_1 = clamp_speed(w_target_1);
+
+  w_target_2 = w_target_global - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS;
+  w_target_2 = clamp_speed(w_target_2);
 }
 
 /* motor 1 controller */
@@ -515,10 +530,6 @@ float PI1(float error) {
   } else {
     I1 += KI1 * error * TS;
   }
-
-  /* logging of PI parameters */
-  // data.p1 = P;
-  // data.i1 = I1;
 
   voltage = P + I1;
   return voltage;
@@ -549,10 +560,6 @@ float PI2(float error) {
     I2 += KI2 * error * TS;
   }
 
-  /* logging of PI parameters */
-  // data.p2 = P;
-  // data.i2 = I2;
-
   voltage = P + I2;
   return voltage;
 }
@@ -564,33 +571,41 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
   if (htim->Instance == TIM6) {
     static float w1_ref = 0.0f;
     static float w2_ref = 0.0f;
-    static uint16_t line_fail = 0;
+    static uint8_t line_fail = 0;
     static bool logging_active = false;
     bool line_ok;
 
     /* line sensor reading */
     uint8_t line_measured = line_read(&line_ok);
-    line_following(line_measured); // dumb line controller
 
+    /* line following logic*/
+    float yaw_error = compute_yaw_error(line_measured);
+    float target_yaw = yaw_controller(yaw_error);
+    set_target_speeds(target_yaw); /* update target speeds of individual wheels */
+
+    
     if (logger.tx_enable) {
       logging_active = true;
 
-      if ((w_target_global != 0.0f && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
-          (w_target_global != 0.0f && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
-        if (++line_fail >= 500) {                            /* 5000 ms without a valid sample */
-          stop_motors();                                     /* fault stop: same path as keypad 'D' */
-          line_fail = 500;                                   /* prevent uint16_t overflow (max 65536) */
-        }
-      } else {
+      if(w_target_global != 0.0f){ /* if the turtlebot is moving */
+          if(line_ok == false || line_measured == 0) { /* AND the sensor is not OK OR is blind*/
+              if(++line_fail >= 200){ /* 2000 ms without a valid sample */
+                  stop_motors(); /* fault stop: same path as keypad 'D' */
+                  line_fail = 200; /* prevent uint8_t overflow (max 255) */
+              }
+          } else{
+            line_fail = 0;
+          }
+      } else{
         line_fail = 0;
       }
 
       w1_ref = w_target_1;
       w2_ref = w_target_2;
+
     } else {
-      /* stop once on the logging -> idle edge; a speed typed afterwards is
-       * kept and applied at the next start (explicit operator choice) */
-      if (logging_active) {
+      /* stop once on the logging -> idle edge */
+      if(logging_active){
         stop_motors();
         logging_active = false;
       }
@@ -599,9 +614,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       line_fail = 0;
     }
 
+
     /* PI controller implentation */
     float w1_measured = counts_to_rads(enc_delta(&htim3, &TIM3_previous_count));
     float w2_measured = counts_to_rads(enc_delta(&htim4, &TIM4_previous_count));
+
 
     /* computing the speed error */
     float w1_diff = w1_ref - w1_measured;
@@ -619,9 +636,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     data.w2 = w2_measured;
     data.u1 = u1;
     data.u2 = u2;
-    data.w1_target = w_target_1;
-    data.w2_target = w_target_2;
-
+    data.w1_target = w1_ref;
+    data.w2_target = w2_ref;
+    data.yaw_error = yaw_error;
+    
     ertc_dlog_send(&logger, &data, sizeof(data));
 
     // indicate that the program is running
@@ -680,7 +698,7 @@ int main(void) {
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
 
-  // logger.uart_handle = huart3; // for serial
+  //logger.uart_handle = huart3; // for serial
   logger.uart_handle = huart5; // for wifi
 
   /* Reset LCD */
