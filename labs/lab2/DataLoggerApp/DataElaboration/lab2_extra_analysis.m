@@ -44,12 +44,11 @@ for m = 1:2
         [res(2,m).p632.mu] ./ [res(1,m).p632.mu]));
 end
 
-%% 2. FILTER DELAY: 3.84 V STEP (step number 3) ANALYSED IN FIVE WAYS
+%% 2. FILTER DELAY: 3.84 V STEP (step number 3) ANALYSED IN FOUR WAYS
 [w, u] = load_motor_data('motor_data_forward.mat');
 k = 3;   % 3.84 V step
 fprintf('\n=== 3.84 V step, with and without the filter delay ===\n');
 fprintf(' method                      mu      T      tau\n');
-lsfit = cell(1, 2);
 for m = 1:2
     w_c  = filter(numF, denF, w(m,:));     % causal (used in the report)
     w_zp = filtfilt(numF, denF, w(m,:));   % zero-phase
@@ -59,16 +58,12 @@ for m = 1:2
     b  = methodTangent(w_c, u(m,:), Ts);
     c  = method632(w_zp, u(m,:), Ts);
     r  = method632(w_r,  u(m,:), Ts);
-    lsfit{m} = fitFOPDT(w_r, u(m,:), Ts);
-    L  = lsfit{m};
 
     fprintf(' motor %d\n', m);
     fprintf('  63.2%%, causal LPF          %5.3f  %5.2f  %5.2f\n', a(k).mu, a(k).T, a(k).tau);
     fprintf('  tangent, causal LPF        %5.3f  %5.3f  %5.3f\n', b(k).mu, b(k).T, b(k).tau);
     fprintf('  63.2%%, zero-phase LPF      %5.3f  %5.2f  %5.2f\n', c(k).mu, c(k).T, c(k).tau);
     fprintf('  63.2%%, raw signal          %5.3f  %5.2f  %5.2f\n', r(k).mu, r(k).T, r(k).tau);
-    fprintf('  least squares, raw signal  %5.3f  %5.3f  %5.3f\n', ...
-        L(k).mu, L(k).T, L(k).tau);
 end
 
 %% 3. OSCILLATION ON THE PLATEAUS vs WHEEL ROTATION FREQUENCY
@@ -111,34 +106,18 @@ end
 %% 5. CLOSED-LOOP ANALYSIS (gains of the firmware, reference 10 rad/s)
 gains = [1.6196  8.9979;     % KP1, KI1
          1.9574 10.8747];    % KP2, KI2
-% fitted model, rounded as in the report (tau to whole samples)
-fitted = [2.387 0.206 0.01;
-          1.950 0.191 0.02];
 w_ref = 10;
 fprintf('\n=== Closed loop, step 0 -> %g rad/s ===\n', w_ref);
-fprintf(' motor  plant / PI              PM[deg] GM[dB] wc[rad/s] | tr[s]  OS[%%]  ts[s]  sat[s]\n');
+fprintf(' motor  PI          | tr[s]  OS[%%]  ts[s]  sat[s]\n');
 for m = 1:2
     Kp = gains(m,1); Ki = gains(m,2);
-    cases = {'design', design(m,:), 'linear';
-             'design', design(m,:), 'clamp';
-             'design', design(m,:), 'aw';
-             'fitted', fitted(m,:), 'aw'};
-    for c = 1:size(cases, 1)
-        pl = cases{c,2};
-        [t, wsim, Vsim] = simPI(Kp, Ki, pl(1), pl(2), pl(3), w_ref, 5, cases{c,3}, Ts);
+    modes = {'linear', 'clamp', 'aw'};   % no saturation, saturation only, anti-windup
+    for c = 1:numel(modes)
+        [t, wsim, Vsim] = simPI(Kp, Ki, design(m,1), design(m,2), design(m,3), w_ref, 5, modes{c}, Ts);
         M = stepMetrics(t, wsim, w_ref);
         sat = sum(abs(Vsim) >= 5.999) * Ts;
-        if strcmp(cases{c,3}, 'linear') || strcmp(cases{c,1}, 'fitted')
-            P = tf(pl(1), [pl(2) 1], 'InputDelay', pl(3));
-            [Gm, Pm, ~, Wcp] = margin(pid(Kp, Ki) * P);
-            GmdB = 20*log10(Gm);
-            mstr = sprintf('%6.1f  %5.1f  %6.1f', Pm, GmdB, Wcp);
-        else
-            mstr = sprintf('%6s  %5s  %6s', '', '', '');
-        end
-        if strcmp(cases{c,3}, 'linear'), sstr = '   --'; else, sstr = sprintf('%5.2f', sat); end
-        fprintf('   %d    %-6s %-14s  %s    | %5.2f  %5.1f  %5.2f  %s\n', ...
-            m, cases{c,1}, cases{c,3}, mstr, M.tr, M.os, M.ts, sstr);
+        if strcmp(modes{c}, 'linear'), sstr = '   --'; else, sstr = sprintf('%5.2f', sat); end
+        fprintf('   %d    %-10s  | %5.2f  %5.1f  %5.2f  %s\n', m, modes{c}, M.tr, M.os, M.ts, sstr);
     end
 end
 
@@ -151,9 +130,6 @@ c1 = [0.12 0.37 0.75]; c2 = [0.84 0.15 0.16]; c3 = [0.17 0.63 0.17]; c4 = [0.5 0
 s0 = s_idx(3);
 idx = (s0-30):(s0+119);
 t_rel = (idx - s0) * Ts;
-L = lsfit{1}(3);
-t_mod = (0:119) * Ts;
-y_mod = fopdtResponse([L.mu L.T L.tau], numel(t_mod), L.Va, Ts);
 w_c  = filter(numF, denF, w(1,:));
 w_zp = filtfilt(numF, denF, w(1,:));
 
@@ -162,13 +138,12 @@ theme(figA, 'light');   % white background even if MATLAB is in dark mode
 stairs(t_rel, w(1,idx), 'Color', c4, 'LineWidth', 1); hold on;
 plot(t_rel, w_c(idx),  'Color', c1, 'LineWidth', 1.8);
 plot(t_rel, w_zp(idx), '--', 'Color', c3, 'LineWidth', 1.6);
-plot(t_mod, y_mod, ':', 'Color', c2, 'LineWidth', 1.6);
 xline(0, 'k');
 xlim([t_rel(1) t_rel(end)]); grid on;
 xlabel('time from voltage step [s]'); ylabel('\omega_1 [rad/s]');
 title('Motor 1, step to 3.84 V');
 legend('raw encoder speed', 'causal LPF 2 Hz (used in identification)', ...
-       'zero-phase LPF 2 Hz (filtfilt)', 'least-squares FOPDT fit on raw data', ...
+       'zero-phase LPF 2 Hz (filtfilt)', ...
        'Location', 'southeast');
 exportgraphics(figA, fullfile(fig_dir, 'filter_delay.png'), 'Resolution', 200);
 
@@ -200,35 +175,30 @@ subplot(1,2,2); grid on; box on;
 xlabel('step amplitude V_a [V]'); ylabel('T [s]');
 exportgraphics(figB, fullfile(fig_dir, 'params_vs_voltage.png'), 'Resolution', 200);
 
-%closed loop, both motors
-figC = figure('Color', 'w', 'Position', [100 100 760 480]);
-theme(figC, 'light');
+%closed loop, one figure per motor (closed_loop_m1.png, closed_loop_m2.png)
 for m = 1:2
     Kp = gains(m,1); Ki = gains(m,2);
     [t, w_sat, V_sat] = simPI(Kp, Ki, design(m,1), design(m,2), design(m,3), w_ref, 2.5, 'clamp', Ts);
     [~, w_aw,  V_aw ] = simPI(Kp, Ki, design(m,1), design(m,2), design(m,3), w_ref, 2.5, 'aw', Ts);
-    [~, w_fit, V_fit] = simPI(Kp, Ki, fitted(m,1), fitted(m,2), fitted(m,3), w_ref, 2.5, 'aw', Ts);
 
-    subplot(2,2,m); hold on; grid on; box on;
+    figC = figure('Color', 'w', 'Position', [100 100 900 330]);
+    theme(figC, 'light');
+    tl = tiledlayout(figC, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+    title(tl, sprintf('Motor %d (K_p=%.4f, K_i=%.4f)', m, Kp, Ki));
+
+    nexttile; hold on; grid on; box on;
     plot(t, w_sat, 'Color', c2, 'LineWidth', 1.5);
     plot(t, w_aw,  'Color', c1, 'LineWidth', 1.5);
-    plot(t, w_fit, '--', 'Color', c3, 'LineWidth', 1.4);
     yline(w_ref, 'k:');
-    title(sprintf('Motor %d (K_p=%.4f, K_i=%.4f)', m, Kp, Ki), 'FontWeight', 'normal');
-    if m == 1
-        ylabel('\omega [rad/s]');
-        legend('design model, saturation only', 'design model, anti-windup', ...
-               'fitted model, anti-windup', 'Location', 'southeast', 'FontSize', 7);
-    end
+    ylim([0 15]); xlabel('time [s]'); ylabel('\omega [rad/s]');
+    legend('saturation only', 'anti-windup', 'Location', 'southeast');
 
-    subplot(2,2,m+2); hold on; grid on; box on;
+    nexttile; hold on; grid on; box on;
     plot(t, V_sat, 'Color', c2, 'LineWidth', 1.5);
     plot(t, V_aw,  'Color', c1, 'LineWidth', 1.5);
-    plot(t, V_fit, '--', 'Color', c3, 'LineWidth', 1.4);
-    ylim([0 6.5]); xlabel('time [s]');
-    if m == 1, ylabel('u [V]'); end
+    ylim([0 6.5]); xlabel('time [s]'); ylabel('u [V]');
+    exportgraphics(figC, fullfile(fig_dir, sprintf('closed_loop_m%d.png', m)), 'Resolution', 200);
 end
-exportgraphics(figC, fullfile(fig_dir, 'closed_loop_both.png'), 'Resolution', 200);
 
 fprintf('\nFigures saved in %s\n', fig_dir);
 
@@ -283,32 +253,6 @@ for i = 1:numel(s_idx)
     t1 = t(im) + (finf - ws(im))/dw_max;
     out(i).Va = Va; out(i).finf = finf; out(i).mu = finf/Va;
     out(i).tau = t0; out(i).T = t1 - t0;
-end
-end
-
-function y = fopdtResponse(p, n, Va, Ts)
-% step response of mu*exp(-tau*s)/(1+T*s) to a step of amplitude Va
-mu = p(1); T = max(p(2), 1e-4); tau = p(3);
-t = (0:n-1)*Ts;
-y = zeros(1, n);
-k = t > tau;
-y(k) = mu*Va*(1 - exp(-(t(k) - tau)/T));
-end
-
-function out = fitFOPDT(w, u, Ts)
-% least-squares fit of mu, T, tau on each raw step (fminsearch, no toolbox)
-[s_idx, e_idx] = find_steps(u);
-out = struct('Va', {}, 'mu', {}, 'T', {}, 'tau', {});
-opts = optimset('TolX', 1e-7, 'TolFun', 1e-9, 'MaxFunEvals', 1e4, 'MaxIter', 1e4);
-for i = 1:numel(s_idx)
-    ws = w(s_idx(i):e_idx(i));
-    Va = mean(u(s_idx(i):e_idx(i)));
-    n  = numel(ws);
-    % bounds as in the report: mu in [0,10], T in [0.01,2], tau in [0,0.3]
-    clampP = @(p) [min(max(p(1),0),10), min(max(p(2),0.01),2), min(max(p(3),0),0.3)];
-    cost = @(p) sum((fopdtResponse(clampP(p), n, Va, Ts) - ws).^2);
-    p = clampP(fminsearch(cost, [2 0.2 0.02], opts));
-    out(i).Va = Va; out(i).mu = p(1); out(i).T = p(2); out(i).tau = p(3);
 end
 end
 
