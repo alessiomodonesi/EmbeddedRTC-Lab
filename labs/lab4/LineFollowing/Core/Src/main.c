@@ -46,13 +46,13 @@
 #define KI2 10.8747
 #define K_AWD2 0.4242591
 
-#define VBATT 12.0 /* PSU max voltage */
+#define VBATT 7.0 /* PSU max voltage */
 #define V2DUTY ((float)(TIM8_ARR_VALUE + 1) / VBATT)
 #define DUTY2V ((float)VBATT / (TIM8_ARR_VALUE + 1))
 
 #define RPM2RADS 2 * M_PI / 60
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
-#define DUTY_MAX 0.5f                     /* lab requirement: duty <= 50 % (6 V on 12 V) */
+#define DUTY_MAX 0.9f
 #define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
 
 #define MODE_COAST 0 /* Forward/Coast (fast decay) */
@@ -68,7 +68,7 @@
 /* speed reference */
 #define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
 #define W_MAX 14.0f    /* maximum safety limit in rad/s */
-#define W_MIN -11.0f   /* minimum safety limit in rad/s */
+#define W_MIN 1.5f     /* minimum safety limit in rad/s */
 
 /* photodiodes bitmasks (0 = leftmost, 7 = rightmost) */
 #define MASK_BIT0 0b00000001u
@@ -480,11 +480,11 @@ static void line_following(uint8_t measure) {
   /* measure == 0 means line lost, keep last_side and keep turning towards it */
 
   if (last_side < 0) { /* line on the left -> robot drifted right -> turn left */
-    w_target_1 = clamp_speed(w_target_global * 1.3f);
-    w_target_2 = clamp_speed(w_target_global * 0.7f);
+    w_target_1 = clamp_speed(w_target_global * (1.0 + w_target_global/7.0));
+    w_target_2 = clamp_speed(w_target_global * (1.0 - w_target_global/7.0));
   } else if (last_side > 0) { /* line on the right -> robot drifted left -> turn right */
-    w_target_2 = clamp_speed(w_target_global * 1.3f);
-    w_target_1 = clamp_speed(w_target_global * 0.7f);
+    w_target_2 = clamp_speed(w_target_global * (1.0 + w_target_global/7.0));
+    w_target_1 = clamp_speed(w_target_global * (1.0 - w_target_global/7.0));
   } else { /* line centred (or lost from the centre) then go straight */
     w_target_1 = w_target_global;
     w_target_2 = w_target_global;
@@ -564,7 +564,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
   if (htim->Instance == TIM6) {
     static float w1_ref = 0.0f;
     static float w2_ref = 0.0f;
-    static uint8_t line_fail = 0;
+    static uint16_t line_fail = 0;
     static bool logging_active = false;
     bool line_ok;
 
@@ -577,9 +577,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
 
       if ((w_target_global != 0.0f && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
           (w_target_global != 0.0f && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
-        if (++line_fail >= 200) {                            /* 2000 ms without a valid sample */
+        if (++line_fail >= 500) {                            /* 5000 ms without a valid sample */
           stop_motors();                                     /* fault stop: same path as keypad 'D' */
-          line_fail = 200;                                   /* prevent uint8_t overflow (max 255) */
+          line_fail = 500;                                   /* prevent uint16_t overflow (max 65536) */
         }
       } else {
         line_fail = 0;
