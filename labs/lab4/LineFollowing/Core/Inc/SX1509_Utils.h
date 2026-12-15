@@ -24,6 +24,7 @@ extern I2C_HandleTypeDef hi2c1;
 void KeypadInit(void)
 {
 	uint8_t data;
+	#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
 	HAL_StatusTypeDef status;
 
 	/***
@@ -110,6 +111,7 @@ void KeypadInit(void)
 void LineSensorInit(void)
 {
 	uint8_t data;
+	#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
 	HAL_StatusTypeDef status;
 
 	/***
