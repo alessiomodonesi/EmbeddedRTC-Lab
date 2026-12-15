@@ -560,17 +560,15 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     if (logger.tx_enable) {
       logging_active = true;
 
-      if (w_target_global != 0.0f) {                  /* if the Turtlebot is moving */
-        if (line_ok == false || line_measured == 0) { /* AND the sensor is not OK OR is blind */
-          if (++line_fail >= 200) {                   /* 2000 ms without a valid sample */
-            stop_motors();                            /* fault stop: same path as keypad 'D' */
-            line_fail = 200;                          /* prevent uint8_t overflow (max 255) */
-          }
-        } else {
-          line_fail = 0;
+      if ((w_target_global != 0.0f && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
+          (w_target_global != 0.0f && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
+        if (++line_fail >= 200) {                            /* 2000 ms without a valid sample */
+          stop_motors();                                     /* fault stop: same path as keypad 'D' */
+          line_fail = 200;                                   /* prevent uint8_t overflow (max 255) */
         }
-      } else
+      } else {
         line_fail = 0;
+      }
 
       w1_ref = w_target_1;
       w2_ref = w_target_2;
