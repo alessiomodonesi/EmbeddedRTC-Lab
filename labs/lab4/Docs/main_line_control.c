@@ -138,7 +138,7 @@ volatile float w_target_2 = W_DEFAULT;
 volatile float w_target_global = W_DEFAULT;
 
 /* speed of the TBot (e.g. as a point mass) v = w_target_global * wheels_radius */
-volatile float v_center_of_mass = W_DEFAULT * WHEELS_RADIUS;
+// volatile float v_center_of_mass = W_DEFAULT * WHEELS_RADIUS;
 
 /* variables for composing the number via the keypad */
 static int32_t typed_val = 0;    // digits typed so far
@@ -177,9 +177,10 @@ static void MX_TIM6_Init(void);
 struct datalog {
   float w1, w2; /* wheel angular speed [rad/s] */
   float u1, u2; /* applied voltage [V]         */
-  float p1, i1; /* logging of PI1 parameters   */
-  float p2, i2; /* logging of PI2 parameters   */
-  // float yaw;    /* logging of yaw parameter    */
+
+  /* plot for the line following*/
+  float w1_target, w2_target; /* references fed to PI1/PI2 */
+  float yaw_error; /* e_sl / H [rad]*/
 } data;
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
@@ -194,23 +195,36 @@ static float clamp_speed(float speed) {
   return speed;
 }
 
+
+/* single stop path, shared by keypad 'D', the logging-off edge and the
+ * line-sensor timeout: drop every speed reference and clear the PI state */
+static void stop_motors(void) {
+  w_target_global = 0.0f;
+  w_target_1 = 0.0f;
+  w_target_2 = 0.0f;
+  reset_PI1 = true; /* I1 = 0 */
+  reset_PI2 = true; /* I2 = 0 */
+}
+
 /* parses keypad characters to select target motor ('A','B','C'),
  * stop ('D'), set sign/reset ('*'), or confirm speed ('#');
  * custom logic adapted from lab1 */
 static void updateSpeedReference(char key) {
   switch (key) {
+  /* DISABLED */
   case 'A': /* select motor 1 */
-    target_motor = 1;
+    /* target_motor = 1;
     typed_val = 0;
     typed_sign = 1;
-    is_typing = false;
+    is_typing = false; */
     break;
 
+  /* DISABLED */
   case 'B': /* select motor 2 */
-    target_motor = 2;
+    /* target_motor = 2;
     typed_val = 0;
     typed_sign = 1;
-    is_typing = false;
+    is_typing = false; */
     break;
 
   case 'C': /* select both motors */
@@ -221,8 +235,7 @@ static void updateSpeedReference(char key) {
     break;
 
   case 'D': /* immediate stop (0 rad/s) */
-    w_target_1 = 0.0f;
-    w_target_2 = 0.0f;
+    stop_motors();
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
@@ -254,7 +267,6 @@ static void updateSpeedReference(char key) {
       w_target_1 = new_ref;
       w_target_2 = new_ref;
       w_target_global = new_ref;
-      v_center_of_mass = new_ref * WHEELS_RADIUS;
     }
 
     /* reset of the variables */
@@ -424,18 +436,21 @@ static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage) 
   return duty * (float)VBATT; // return the voltage correspondant to the duty cycle
 }
 
-/* line sensor reader function */
-static uint8_t line_read() {
-  static uint8_t line_data = 0;
+/* line sensor reader function
+ * TIM6 (priority 1) preempts the keypad EXTI (priority 2).
+ * both use hi2c1, so a line read can return HAL_BUSY while
+ * a key transfer is running and then returns stale data.*/
+static uint8_t line_read(bool* ok) {
+  static uint8_t last = 0;
+  uint8_t now;
 
-  // TODO: tune polling time for line sensor
-  if (HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR1 << 1, REG_DATA_B, 1, &line_data,
-                       1, 1000) == HAL_OK) {
-    return line_data;
+  *ok = false;
+  if (HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR1 << 1, REG_DATA_B, 1, &now, 1, 2) == HAL_OK) {
+    last = now;
+    *ok = true;
   }
 
-  /* exit with error */
-  return -1; // we know that it's not correct, the warning from the compiler is a reminder to fix this
+  return last;
 }
 
 /* line following logic
@@ -516,10 +531,6 @@ float PI1(float error) {
     I1 += KI1 * error * TS;
   }
 
-  /* logging of PI parameters */
-  data.p1 = P;
-  data.i1 = I1;
-
   voltage = P + I1;
   return voltage;
 }
@@ -549,10 +560,6 @@ float PI2(float error) {
     I2 += KI2 * error * TS;
   }
 
-  /* logging of PI parameters */
-  data.p2 = P;
-  data.i2 = I2;
-
   voltage = P + I2;
   return voltage;
 }
@@ -562,37 +569,56 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
 
   /* speed ctrl routine */
   if (htim->Instance == TIM6) {
+    static float w1_ref = 0.0f;
+    static float w2_ref = 0.0f;
+    static uint8_t line_fail = 0;
+    static bool logging_active = false;
+    bool line_ok;
+
+    /* line sensor reading */
+    uint8_t line_measured = line_read(&line_ok);
+
+    /* line following logic*/
+    float yaw_error = compute_yaw_error(line_measured);
+    float target_yaw = yaw_controller(yaw_error);
+    set_target_speeds(target_yaw); /* update target speeds of individual wheels */
+
+    
+    if (logger.tx_enable) {
+      logging_active = true;
+
+      if(w_target_global != 0.0f){ /* if the turtlebot is moving */
+          if(line_ok == false || line_measured == 0) { /* AND the sensor is not OK OR is blind*/
+              if(++line_fail >= 200){ /* 2000 ms without a valid sample */
+                  stop_motors(); /* fault stop: same path as keypad 'D' */
+                  line_fail = 200; /* prevent uint8_t overflow (max 255) */
+              }
+          } else{
+            line_fail = 0;
+          }
+      } else{
+        line_fail = 0;
+      }
+
+      w1_ref = w_target_1;
+      w2_ref = w_target_2;
+
+    } else {
+      /* stop once on the logging -> idle edge */
+      if(logging_active){
+        stop_motors();
+        logging_active = false;
+      }
+      w1_ref = 0.0f;
+      w2_ref = 0.0f;
+      line_fail = 0;
+    }
+
+
     /* PI controller implentation */
     float w1_measured = counts_to_rads(enc_delta(&htim3, &TIM3_previous_count));
     float w2_measured = counts_to_rads(enc_delta(&htim4, &TIM4_previous_count));
 
-    static float w1_ref = 0.0f;
-    static float w2_ref = 0.0f;
-
-    if (logger.tx_enable) {
-      w1_ref = w_target_1;
-      w2_ref = w_target_2;
-    } else {
-      w1_ref = 0.0f;
-      w2_ref = 0.0f;
-      reset_PI1 = true; /* I1 = 0 */
-      reset_PI2 = true; /* I2 = 0 */
-    }
-
-    /* LINE FOLLOWING BLOCK-> should it be put before measuring the speed(?) */
-
-    /* line sensor reading */
-    uint8_t line_measured = line_read();
-
-    /* line following logic*/
-
-    /* these functions may change a global variable instead of returning values, may be optimized */
-
-    float yaw_error = compute_yaw_error(line_measured);
-
-    float target_yaw = yaw_controller(yaw_error);
-
-    set_target_speeds(target_yaw); /* update target speeds of individual wheels */
 
     /* computing the speed error */
     float w1_diff = w1_ref - w1_measured;
@@ -610,8 +636,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     data.w2 = w2_measured;
     data.u1 = u1;
     data.u2 = u2;
-    // NB. might want to log the target yaw
-
+    data.w1_target = w1_ref;
+    data.w2_target = w2_ref;
+    data.yaw_error = yaw_error;
+    
     ertc_dlog_send(&logger, &data, sizeof(data));
 
     // indicate that the program is running
@@ -670,8 +698,8 @@ int main(void) {
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
 
-  logger.uart_handle = huart3; // for serial
-  // logger.uart_handle = huart2; // for wifi
+  //logger.uart_handle = huart3; // for serial
+  logger.uart_handle = huart5; // for wifi
 
   /* Reset LCD */
   HAL_GPIO_WritePin(GPIO_OUT_SPI_CS_LCD_GPIO_Port, GPIO_OUT_SPI_CS_LCD_Pin,
