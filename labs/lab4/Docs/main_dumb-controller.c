@@ -37,7 +37,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-// #define	HAL_TIMEOUT 1
 #define TS 0.01
 #define KP1 1.6196
 #define KI1 8.9979
@@ -46,11 +45,7 @@
 #define KI2 10.8747
 #define K_AWD2 0.4242591
 
-#define VBATT 7.4 /* PSU max voltage */
-#define V2DUTY ((float)(TIM8_ARR_VALUE + 1) / VBATT)
-#define DUTY2V ((float)VBATT / (TIM8_ARR_VALUE + 1))
-
-#define RPM2RADS 2 * M_PI / 60
+#define VBATT 7.4                         /* PSU max voltage */
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
 #define DUTY_MAX 0.9f                     /* max voltage = 7.4V * 0.9 = 6.66V */
 #define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
@@ -66,9 +61,8 @@
 #define M2_IN2_CH TIM_CHANNEL_4
 
 /* speed reference */
-#define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
-#define W_MAX 14.0f    /* maximum safety limit in rad/s */
-#define W_MIN 1.5f     /* minimum safety limit in rad/s */
+#define W_MAX 14.0f /* maximum safety limit in rad/s */
+#define W_MIN 1.5f  /* minimum safety limit in rad/s */
 
 /* photodiodes bitmasks (0 = leftmost, 7 = rightmost) */
 #define MASK_BIT0 0b00000001u
@@ -119,15 +113,14 @@ const char keypadLayout[4][4] = {
 
 /* reference only for the dumb line following controller,
  * DON'T USE IT INSIDE PI CONTROLLERS */
-volatile float w_target_global = W_DEFAULT;
-volatile float w_target_1 = W_DEFAULT;
-volatile float w_target_2 = W_DEFAULT;
+volatile float w_target_global = 0.0f;
+volatile float w_target_1 = 0.0f;
+volatile float w_target_2 = 0.0f;
 
 /* variables for composing the number via the keypad */
-static int32_t typed_val = 0;    // digits typed so far
-static int8_t typed_sign = 1;    // sign typed so far
-static bool is_typing = false;   // true while entering a new speed (sign or digits)
-static uint8_t target_motor = 0; // 0 = both, 1 = motor 1, 2 = motor 2
+static int32_t typed_val = 0;  // digits typed so far
+static int8_t typed_sign = 1;  // sign typed so far
+static bool is_typing = false; // true while entering a new speed (sign or digits)
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -160,8 +153,6 @@ static void MX_TIM6_Init(void);
 struct datalog {
   float w1, w2; /* wheel angular speed [rad/s] */
   float u1, u2; /* applied voltage [V]         */
-  // float p1, i1; /* logging of PI1 parameters   */
-  // float p2, i2; /* logging of PI2 parameters   */
 
   /* plot for the line following */
   float w1_target, w2_target;
@@ -190,29 +181,10 @@ static void stop_motors(void) {
   reset_PI2 = true; /* I2 = 0 */
 }
 
-/* parses keypad characters to select target motor ('A','B','C'),
- * stop ('D'), set sign/reset ('*'), or confirm speed ('#');
- * custom logic adapted from lab1 */
+/* 'C' resets the input, 'D' stops, '*' sets the sign, '#' confirms */
 static void updateSpeedReference(char key) {
   switch (key) {
-  /* DISABLED */
-  case 'A': /* select motor 1 */
-    /* target_motor = 1;
-    typed_val = 0;
-    typed_sign = 1;
-    is_typing = false; */
-    break;
-
-  /* DISABLED */
-  case 'B': /* select motor 2 */
-    /* target_motor = 2;
-    typed_val = 0;
-    typed_sign = 1;
-    is_typing = false; */
-    break;
-
-  case 'C': /* select both motors */
-    target_motor = 0;
+  case 'C':
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
@@ -242,16 +214,7 @@ static void updateSpeedReference(char key) {
 
     float new_ref = (float)(typed_sign * typed_val);
     new_ref = clamp_speed(new_ref);
-
-    if (target_motor == 1)
-      w_target_1 = new_ref;
-    else if (target_motor == 2)
-      w_target_2 = new_ref;
-    else {
-      w_target_1 = new_ref;
-      w_target_2 = new_ref;
-      w_target_global = new_ref;
-    }
+    w_target_1 = w_target_2 = w_target_global = new_ref;
 
     /* reset of the variables */
     typed_val = 0;
@@ -516,10 +479,6 @@ float PI1(float error) {
     I1 += KI1 * error * TS;
   }
 
-  /* logging of PI parameters */
-  // data.p1 = P;
-  // data.i1 = I1;
-
   voltage = P + I1;
   return voltage;
 }
@@ -548,10 +507,6 @@ float PI2(float error) {
   } else {
     I2 += KI2 * error * TS;
   }
-
-  /* logging of PI parameters */
-  // data.p2 = P;
-  // data.i2 = I2;
 
   voltage = P + I2;
   return voltage;

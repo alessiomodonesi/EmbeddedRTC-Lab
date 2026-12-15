@@ -37,7 +37,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-// #define	HAL_TIMEOUT 1
 #define TS 0.01
 #define KP1 1.6196
 #define KI1 8.9979
@@ -46,17 +45,14 @@
 #define KI2 10.8747
 #define K_AWD2 0.4242591
 
-/*
-conservative KP for the yaw_controller (P-controller).
-we start with a conservative value (1 or 2) to then fine tune it in the lab
-*/
-#define KP_YAW 18
+/* start tuning */
+#define W_MAX 14.0f       /* top wheel speed [rad/s] */
+#define W_CRUISE_MIN 1.5f /* minimum reference accepted from the keypad */
+#define W_WHEEL_MIN 1.2f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
+#define KP_YAW 18.0f      /* yaw P gain */
+/* end tuning */
 
-#define VBATT 7.4 /* PSU max voltage */
-#define V2DUTY ((float)(TIM8_ARR_VALUE + 1) / VBATT)
-#define DUTY2V ((float)VBATT / (TIM8_ARR_VALUE + 1))
-
-#define RPM2RADS 2 * M_PI / 60
+#define VBATT 7.4                         /* PSU max voltage */
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
 #define DUTY_MAX 0.9f                     /* max voltage = 7.4V * 0.9 = 6.66V */
 #define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
@@ -65,28 +61,28 @@ we start with a conservative value (1 or 2) to then fine tune it in the lab
 #define MODE_BRAKE 1 /* Forward/Brake (slow decay) */
 #define DRIVE_MODE MODE_BRAKE
 
+/* with this flag set to 1 the line follower runs only while the datalogger is
+ * transmitting (original lab behaviour).
+ * set it to 0 to decouple control from telemetry: the follower runs whenever
+ * a speed reference is armed, so a timed lap does not need the WiFi link and
+ * the control loop never pays the ~3 ms blocking UART transmit. */
+#define LINE_FOLLOW_REQUIRES_LOGGER 1
+
 /* H-bridge inputs on TIM8 and motor orientation */
 #define M1_IN1_CH TIM_CHANNEL_1 /* motor 1, encoder TIM3 */
 #define M1_IN2_CH TIM_CHANNEL_2
 #define M2_IN1_CH TIM_CHANNEL_3 /* motor 2, encoder TIM4 */
 #define M2_IN2_CH TIM_CHANNEL_4
 
-/* speed reference */
-#define W_DEFAULT 0.0f /* default speed, if none of the keys on the keypad have been pressed */
-
-// additional constants to align with dumb line follower
-#define W_MAX 14.0f /* maximum safety limit in rad/s */
-#define W_MIN 1.5f  /* minimum safety limit in rad/s */
-
 #define WHEELS_RADIUS 0.034f
 #define WHEELS_DISTANCE 0.165f
+#define LINE_FAIL_MAX ((uint16_t)(0.5f / TS)) /* 0.5 s of missing line before the fault stop */
 
 /* weight of every bit of the line sensor, used to compute the yaw_error.
  * since (N - 1) = 3.5, P = 0.008m and
  * -> lambda_n = {[(N - 1) / 2] - n} * P with n = 0, ..., N-1
  * -> lambda_n = (3.5 + n) * 0.008 -> lambda_n = (7 - 2n) * 0.004
- * -> for efficiency i save all the (7 - 2n) pre-calculated terms in an int8_t array
- */
+ * -> for efficiency i save all the (7 - 2n) pre-calculated terms in an int8_t array */
 static const int8_t LINE_SENSOR_WEIGHTS[8] = { 7, 5, 3, 1, -1, -3, -5, -7 };
 /* USER CODE END PD */
 
@@ -120,8 +116,8 @@ UART_HandleTypeDef huart3;
 
 /* USER CODE BEGIN PV */
 struct ertc_dlog logger;
-bool reset_PI1 = true;
-bool reset_PI2 = true;
+volatile bool reset_PI1 = true;
+volatile bool reset_PI2 = true;
 
 const char keypadLayout[4][4] = {
   { '*', '0', '#', 'D' },
@@ -130,18 +126,14 @@ const char keypadLayout[4][4] = {
   { '1', '2', '3', 'A' }
 };
 
-volatile float w_target_1 = W_DEFAULT;
-volatile float w_target_2 = W_DEFAULT;
-volatile float w_target_global = W_DEFAULT;
-
-/* speed of the TBot (e.g. as a point mass) v = w_target_global * wheels_radius */
-// volatile float v_center_of_mass = W_DEFAULT * WHEELS_RADIUS;
+volatile float w_target_1 = 0.0f;
+volatile float w_target_2 = 0.0f;
+volatile float w_target_global = 0.0f;
 
 /* variables for composing the number via the keypad */
-static int32_t typed_val = 0;    // digits typed so far
-static int8_t typed_sign = 1;    // sign typed so far
-static bool is_typing = false;   // true while entering a new speed (sign or digits)
-static uint8_t target_motor = 0; // 0 = both, 1 = motor 1, 2 = motor 2
+static int32_t typed_val = 0;  // digits typed so far
+static int8_t typed_sign = 1;  // sign typed so far
+static bool is_typing = false; // true while entering a new speed (sign or digits)
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -182,12 +174,13 @@ struct datalog {
 
 static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
 
-/* clamp the speed between 2 thresholds */
+/* clamp wheel and cruise speeds to the physical range; the per-wheel floor
+ * (W_WHEEL_MIN) is applied in set_target_speeds so that stop (0) stays 0 */
 static float clamp_speed(float speed) {
-  if (speed > W_MAX) // forward
+  if (speed <= 0.0f) /* 0 = stop */
+    return 0.0f;
+  if (speed > W_MAX) /* forward */
     return W_MAX;
-  else if (speed < W_MIN) // reverse
-    return W_MIN;
 
   return speed;
 }
@@ -202,29 +195,10 @@ static void stop_motors(void) {
   reset_PI2 = true; /* I2 = 0 */
 }
 
-/* parses keypad characters to select target motor ('A','B','C'),
- * stop ('D'), set sign/reset ('*'), or confirm speed ('#');
- * custom logic adapted from lab1 */
+/* 'C' resets the input, 'D' stops, '*' sets the sign, '#' confirms */
 static void updateSpeedReference(char key) {
   switch (key) {
-  /* DISABLED */
-  case 'A': /* select motor 1 */
-    /* target_motor = 1;
-    typed_val = 0;
-    typed_sign = 1;
-    is_typing = false; */
-    break;
-
-  /* DISABLED */
-  case 'B': /* select motor 2 */
-    /* target_motor = 2;
-    typed_val = 0;
-    typed_sign = 1;
-    is_typing = false; */
-    break;
-
-  case 'C': /* select both motors */
-    target_motor = 0;
+  case 'C':
     typed_val = 0;
     typed_sign = 1;
     is_typing = false;
@@ -253,16 +227,15 @@ static void updateSpeedReference(char key) {
       return;
 
     float new_ref = (float)(typed_sign * typed_val);
-    new_ref = clamp_speed(new_ref);
+    if (new_ref <= 0.0f) {
+      stop_motors();
+    } else {
+      new_ref = clamp_speed(new_ref);
 
-    if (target_motor == 1)
-      w_target_1 = new_ref;
-    else if (target_motor == 2)
-      w_target_2 = new_ref;
-    else {
-      w_target_1 = new_ref;
-      w_target_2 = new_ref;
-      w_target_global = new_ref;
+      if (new_ref < W_CRUISE_MIN) /* minimum cruise speed when armed */
+        new_ref = W_CRUISE_MIN;
+
+      w_target_1 = w_target_2 = w_target_global = new_ref;
     }
 
     /* reset of the variables */
@@ -496,6 +469,13 @@ static void set_target_speeds(float target_yaw) {
   if (w_target_global != 0) {
     w_target_1 = clamp_speed(w_target_global + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
     w_target_2 = clamp_speed(w_target_global - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
+
+    /* keep the inner wheel rolling: a wheel forced to 0 locks in brake mode and
+     * makes the TBot jerk in corners, so W_WHEEL_MIN is also the per-wheel floor */
+    if (w_target_1 < W_WHEEL_MIN)
+      w_target_1 = W_WHEEL_MIN;
+    if (w_target_2 < W_WHEEL_MIN)
+      w_target_2 = W_WHEEL_MIN;
   }
 }
 
@@ -573,7 +553,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
     /* line sensor reading */
     uint8_t line_measured = line_read(&line_ok);
 
-    if (logger.tx_enable) {
+    bool control_active = logger.tx_enable || !LINE_FOLLOW_REQUIRES_LOGGER;
+
+    if (control_active) {
       logging_active = true;
 
       /* line following logic*/
@@ -583,9 +565,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
 
       if ((w_target_global != 0.0f && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
           (w_target_global != 0.0f && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
-        if (++line_fail >= 500) {                            /* 5000 ms without a valid sample */
+        if (++line_fail >= LINE_FAIL_MAX) {                  /* 0.5 s without a valid sample */
           stop_motors();                                     /* fault stop: same path as keypad 'D' */
-          line_fail = 500;                                   /* prevent uint16_t overflow (max 65536) */
+          line_fail = LINE_FAIL_MAX;                         /* saturate: avoids uint16_t overflow */
         }
       } else {
         line_fail = 0;
