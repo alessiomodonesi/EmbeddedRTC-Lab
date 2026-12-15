@@ -470,8 +470,9 @@ static void set_target_speeds(float target_yaw) {
     w_target_1 = clamp_speed(w_target_global + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
     w_target_2 = clamp_speed(w_target_global - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
 
-    /* keep the inner wheel rolling: a wheel forced to 0 locks in brake mode and
-     * makes the TBot jerk in corners, so W_WHEEL_MIN is also the per-wheel floor */
+    /* keep the inner wheel rolling: with DRIVE_MODE == MODE_BRAKE a reference
+     * clamped to 0 brakes that wheel and makes the TBot jerk in corners, so floor
+     * the wheel reference to W_WHEEL_MIN (reduces yaw authority on sharp turns). */
     if (w_target_1 < W_WHEEL_MIN)
       w_target_1 = W_WHEEL_MIN;
     if (w_target_2 < W_WHEEL_MIN)
