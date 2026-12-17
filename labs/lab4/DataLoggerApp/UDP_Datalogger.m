@@ -34,7 +34,7 @@ udpDataLoggerApp( ...
     "txStopCmd", 66, ...
     "enableCOBS", true, ...
     "enableNullTerminator", true, ...
-    "bufferSize", 2000, ...
+    "bufferSize", 20000, ... % samples sents with 100 Hz => 200 seconds of samples = 3 min 20 s
     "txSampleTime", 0.01, ...
     "enableLogToWorkspace", true, ...
     "enableSaveOnExit", true, ...
@@ -47,6 +47,32 @@ udpDataLoggerApp( ...
 % retrieve and save the motor measurements with:
 %{
     % After clicking Save to workspace:
+    assert(data.size > 0, 'No samples acquired');
+    t  = data.time - data.time(1);
+    w1 = data.signals{1}(1,:);        % wheel 1 speed [rad/s]
+    w2 = data.signals{1}(2,:);        % wheel 2 speed [rad/s]
+    u1 = data.signals{2}(1,:);        % motor 1 voltage [V]
+    u2 = data.signals{2}(2,:);        % motor 2 voltage [V]
+    w1_ref = data.signals{3}(1,:);    % wheel 1 speed reference [rad/s]
+    w2_ref = data.signals{3}(2,:);    % wheel 2 speed reference [rad/s]
+    s4 = data.signals{4};
+    if size(s4,1) == 1                % yaw controller: '1*single'
+      yaw_error = s4(1,:);            % e_sl / H [rad]
+    else                              % dumb controller: '2*uint8'
+      lx_most = s4(1,:);              % leftmost sensor active [0/1]
+      rx_most = s4(2,:);              % rightmost sensor active [0/1]
+    end
+    save('motor_trial01.mat', 'data');
+
+
+
+
+
+
+
+
+
+    OLD version
     assert(data.size > 0, 'No samples acquired');
     t = data.time - data.time(1);
     w1 = data.signals{1}(1,:);        % wheel 1 speed [rad/s]
