@@ -47,9 +47,9 @@
 
 /* start tuning */
 #define W_MAX 14.0f       /* top wheel speed [rad/s] */
-#define W_CRUISE_MIN 1.5f /* minimum reference accepted from the keypad */
-#define W_WHEEL_MIN 1.2f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
-#define KP_YAW 18.0f      /* yaw P gain */
+#define W_CRUISE_MIN 7.0f /* minimum reference accepted from the keypad */
+#define W_WHEEL_MIN 2.0f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
+#define KP_YAW 14.0f     /* yaw P gain */
 /* end tuning */
 
 #define VBATT 7.4                         /* PSU max voltage */
@@ -67,6 +67,13 @@
  * a speed reference is armed, so a timed lap does not need the WiFi link and
  * the control loop never pays the ~3 ms blocking UART transmit. */
 #define LINE_FOLLOW_REQUIRES_LOGGER 1
+
+/*adaptive speed parameters*/
+#define K_CORNER   4.0f
+#define K_RATE     0.05f
+#define E_RATE_MAX 5.0f
+#define A_ACC      1.2f
+#define A_DEC      3.0f
 
 /* H-bridge inputs on TIM8 and motor orientation */
 #define M1_IN1_CH TIM_CHANNEL_1 /* motor 1, encoder TIM3 */
@@ -134,6 +141,7 @@ volatile float w_target_global = 0.0f;
 static int32_t typed_val = 0;  // digits typed so far
 static int8_t typed_sign = 1;  // sign typed so far
 static bool is_typing = false; // true while entering a new speed (sign or digits)
+volatile bool reset_adapt = true;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -193,6 +201,7 @@ static void stop_motors(void) {
   w_target_2 = 0.0f;
   reset_PI1 = true; /* I1 = 0 */
   reset_PI2 = true; /* I2 = 0 */
+  reset_adapt = true;
 }
 
 /* 'C' resets the input, 'D' stops, '*' sets the sign, '#' confirms */
@@ -251,6 +260,43 @@ static void updateSpeedReference(char key) {
     is_typing = true;
     break;
   }
+}
+
+static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
+  static float v_prev = 0.0f, e_prev = 0.0f;
+  static bool first = true;
+
+  if (reset_adapt) { v_prev = 0.0f; e_prev = 0.0f; first = true; reset_adapt = false; }
+
+  if (w_cmd <= 0.0f) { v_prev = 0.0f; e_prev = 0.0f; first = true; return 0.0f; }
+
+  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
+  float v_cmd = w_cmd * WHEELS_RADIUS;
+
+  if (line_bits == 0) {                     /* blind: hold, never accelerate */
+    if (v_prev > v_cmd) v_prev = v_cmd;
+    return v_prev / WHEELS_RADIUS;
+  }
+
+  float e = fabsf(yaw_error);
+  float v = v_cmd / (1.0f + K_CORNER * e);
+
+  float e_rate = first ? 0.0f : (e - e_prev) / TS;
+  first = false;
+  e_prev = e;
+  if (e_rate > E_RATE_MAX) e_rate = E_RATE_MAX;
+  if (e_rate > 0.0f) v /= 1.0f + K_RATE * e_rate;
+
+  float dv = ((v > v_prev) ? A_ACC : A_DEC) * TS;   /* fast brake, gentle accel */
+  if (v > v_prev + dv) v = v_prev + dv;
+  if (v < v_prev - dv) v = v_prev - dv;
+
+  /* reuse the keypad's minimum cruise rather than a new floor */
+  float v_floor = W_CRUISE_MIN * WHEELS_RADIUS;
+  if (v < v_floor) v = v_floor;
+
+  v_prev = v;
+  return v / WHEELS_RADIUS;
 }
 
 /* external interrupt callback on PF4: reads row/col from SX1509 via I2C
@@ -459,16 +505,16 @@ static float yaw_controller(float yaw_error) {
   return P;
 }
 
-static void set_target_speeds(float target_yaw) {
+static void set_target_speeds(float target_yaw, float w_target) {
   /* w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
    * since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius
 
    * w_l = V_l / wheel_radius = (V_center_of_mass - yaw * wheel_distance / 2) / wheel_radius
    * since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius
    */
-  if (w_target_global != 0) {
-    w_target_1 = clamp_speed(w_target_global + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
-    w_target_2 = clamp_speed(w_target_global - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
+  if (w_target != 0) {
+    w_target_1 = clamp_speed(w_target + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
+    w_target_2 = clamp_speed(w_target - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
 
     /* keep the inner wheel rolling: with DRIVE_MODE == MODE_BRAKE a reference
      * clamped to 0 brakes that wheel and makes the TBot jerk in corners, so floor
@@ -562,7 +608,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       /* line following logic*/
       yaw_error = compute_yaw_error(line_measured);
       target_yaw = yaw_controller(yaw_error);
-      set_target_speeds(target_yaw); /* update target speeds of individual wheels */
+      float adapted_w_target = adapt_speed(yaw_error, line_measured, w_target_global);
+      set_target_speeds(target_yaw, adapted_w_target); /* update target speeds of individual wheels */
 
       if ((w_target_global != 0.0f && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
           (w_target_global != 0.0f && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
