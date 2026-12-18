@@ -47,9 +47,9 @@
 
 /* start tuning */
 #define W_MAX 14.0f       /* top wheel speed [rad/s] */
-#define W_CRUISE_MIN 1.5f /* minimum reference accepted from the keypad */
-#define W_WHEEL_MIN 1.2f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
-#define KP_YAW 18.0f      /* yaw P gain */
+#define W_CRUISE_MIN 7.0f /* minimum reference accepted from the keypad */
+#define W_WHEEL_MIN 2.0f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
+#define KP_YAW 14.0f     /* yaw P gain */
 /* end tuning */
 
 #define VBATT 7.4                         /* PSU max voltage */
@@ -73,7 +73,7 @@
 #define K_RATE     0.05f
 #define E_RATE_MAX 5.0f
 #define A_ACC      1.2f
-#define A_DEC      5.0f
+#define A_DEC      3.0f
 
 /* H-bridge inputs on TIM8 and motor orientation */
 #define M1_IN1_CH TIM_CHANNEL_1 /* motor 1, encoder TIM3 */
