@@ -37,25 +37,26 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define TS 0.01
-#define KP1 1.6196
-#define KI1 8.9979
-#define K_AWD1 0.4242611
-#define KP2 1.9574
-#define KI2 10.8747
-#define K_AWD2 0.4242591
+#define TS 0.01f
+#define KP1 1.6196f
+#define KI1 8.9979f
+#define K_AWD1 0.4242611f
+#define KP2 1.9574f
+#define KI2 10.8747f
+#define K_AWD2 0.4242591f
 
 /* start tuning */
+#define W_ZERO 0.0f       /* stop speed */
 #define W_MAX 14.0f       /* top wheel speed [rad/s] */
 #define W_CRUISE_MIN 7.0f /* minimum reference accepted from the keypad */
 #define W_WHEEL_MIN 2.0f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
-#define KP_YAW 14.0f     /* yaw P gain */
+#define KP_YAW 14.0f      /* yaw P gain */
 /* end tuning */
 
-#define VBATT 7.4                         /* PSU max voltage */
+#define VBATT 7.4f                        /* PSU max voltage */
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
-#define DUTY_MAX 0.9f                     /* max voltage = 7.4V * 0.9 = 6.66V */
-#define U_MAX ((float)(DUTY_MAX * VBATT)) /* 12V / 2 = 6V */
+#define U_MAX 6.6f                        /* max voltage desired */
+#define DUTY_MAX ((float)(U_MAX / VBATT)) /* max duty cycle = 6.66V / 7.4V = 0.9 */
 
 #define MODE_COAST 0 /* Forward/Coast (fast decay) */
 #define MODE_BRAKE 1 /* Forward/Brake (slow decay) */
@@ -68,22 +69,29 @@
  * the control loop never pays the ~3 ms blocking UART transmit. */
 #define LINE_FOLLOW_REQUIRES_LOGGER 1
 
-/*adaptive speed parameters*/
-#define K_CORNER   4.0f
-#define K_RATE     0.05f
-#define E_RATE_MAX 5.0f
-#define A_ACC      1.2f
-#define A_DEC      3.0f
-
 /* H-bridge inputs on TIM8 and motor orientation */
 #define M1_IN1_CH TIM_CHANNEL_1 /* motor 1, encoder TIM3 */
 #define M1_IN2_CH TIM_CHANNEL_2
 #define M2_IN1_CH TIM_CHANNEL_3 /* motor 2, encoder TIM4 */
 #define M2_IN2_CH TIM_CHANNEL_4
 
-#define WHEELS_RADIUS 0.034f
-#define WHEELS_DISTANCE 0.165f
-#define LINE_FAIL_MAX ((uint16_t)(0.5f / TS)) /* 0.5 s of missing line before the fault stop */
+/* Turtlebot physical parameters */
+#define PITCH 0.008f                                           /* = P */
+#define HALF_PITCH ((float)(PITCH / 2.0f))                     /* = P/2 */
+#define WHEELS_RADIUS 0.034f                                   /* = r */
+#define WHEELS_DISTANCE 0.165f                                 /* = D */
+#define HALF_WHEELS_DISTANCE ((float)(WHEELS_DISTANCE / 2.0f)) /* = D/2 */
+#define WHEELS_DISTANCE_FROM_CENTER 0.085f                     /* = H */
+
+#define LINE_FAIL_TIMEOUT 0.5f /* missing line duration before fault stop [s]; MAX value = 655.36f because LINE_FAIL_MAX is uint16_t */
+#define LINE_FAIL_MAX ((uint16_t)(LINE_FAIL_TIMEOUT / TS))
+
+/* adaptive speed parameters */
+#define K_CORNER 4.0f
+#define K_RATE 0.05f
+#define E_RATE_MAX 5.0f
+#define A_ACC (1.2f / WHEELS_RADIUS) /* [rad/s^2] */
+#define A_DEC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
 
 /* weight of every bit of the line sensor, used to compute the yaw_error.
  * since (N - 1) = 3.5, P = 0.008m and
@@ -133,9 +141,9 @@ const char keypadLayout[4][4] = {
   { '1', '2', '3', 'A' }
 };
 
-volatile float w_target_1 = 0.0f;
-volatile float w_target_2 = 0.0f;
-volatile float w_target_global = 0.0f;
+volatile float w_target_1 = W_ZERO;
+volatile float w_target_2 = W_ZERO;
+volatile float w_target_global = W_ZERO;
 
 /* variables for composing the number via the keypad */
 static int32_t typed_val = 0;  // digits typed so far
@@ -185,8 +193,8 @@ static uint32_t TIM3_previous_count = 0, TIM4_previous_count = 0;
 /* clamp wheel and cruise speeds to the physical range; the per-wheel floor
  * (W_WHEEL_MIN) is applied in set_target_speeds so that stop (0) stays 0 */
 static float clamp_speed(float speed) {
-  if (speed <= 0.0f) /* 0 = stop */
-    return 0.0f;
+  if (speed <= W_ZERO) /* 0 = stop */
+    return W_ZERO;
   if (speed > W_MAX) /* forward */
     return W_MAX;
 
@@ -196,9 +204,9 @@ static float clamp_speed(float speed) {
 /* single stop path, shared by keypad 'D', the logging-off edge and the
  * line-sensor timeout: drop every speed reference and clear the PI state */
 static void stop_motors(void) {
-  w_target_global = 0.0f;
-  w_target_1 = 0.0f;
-  w_target_2 = 0.0f;
+  w_target_global = W_ZERO;
+  w_target_1 = W_ZERO;
+  w_target_2 = W_ZERO;
   reset_PI1 = true; /* I1 = 0 */
   reset_PI2 = true; /* I2 = 0 */
   reset_adapt = true;
@@ -236,7 +244,7 @@ static void updateSpeedReference(char key) {
       return;
 
     float new_ref = (float)(typed_sign * typed_val);
-    if (new_ref <= 0.0f) {
+    if (new_ref <= W_ZERO) {
       stop_motors();
     } else {
       new_ref = clamp_speed(new_ref);
@@ -262,41 +270,65 @@ static void updateSpeedReference(char key) {
   }
 }
 
+/* Output: wheel speed reference [rad/s] */
 static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
-  static float v_prev = 0.0f, e_prev = 0.0f;
-  static bool first = true;
+  static float w_prev = W_ZERO, e_prev = 0.0f;
+  static bool is_first = true;
 
-  if (reset_adapt) { v_prev = 0.0f; e_prev = 0.0f; first = true; reset_adapt = false; }
-
-  if (w_cmd <= 0.0f) { v_prev = 0.0f; e_prev = 0.0f; first = true; return 0.0f; }
-
-  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
-  float v_cmd = w_cmd * WHEELS_RADIUS;
-
-  if (line_bits == 0) {                     /* blind: hold, never accelerate */
-    if (v_prev > v_cmd) v_prev = v_cmd;
-    return v_prev / WHEELS_RADIUS;
+  /* reset of the adaptive state */
+  if (reset_adapt) {
+    w_prev = W_ZERO;
+    e_prev = 0.0f;
+    is_first = true;
+    reset_adapt = false;
   }
 
+  /* stopped: clear the state and stay at 0 */
+  if (w_cmd <= W_ZERO) {
+    w_prev = W_ZERO;
+    e_prev = 0.0f;
+    is_first = true;
+    return W_ZERO;
+  }
+
+  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
+
+  /* blind: hold, never accelerate */
+  if (line_bits == 0) {
+    if (w_prev > w_cmd) /* in this way it can receive lower speed input in the blind state */
+      w_prev = w_cmd;
+    return w_prev;
+  }
+
+  /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
   float e = fabsf(yaw_error);
-  float v = v_cmd / (1.0f + K_CORNER * e);
+  float w_target = w_cmd / (1.0f + K_CORNER * e);
 
-  float e_rate = first ? 0.0f : (e - e_prev) / TS;
-  first = false;
+  /* anticipation: extra slowdown only while the error is growing => when entering a curve */
+  float e_rate = is_first ? 0.0f : (e - e_prev) / TS;
+  is_first = false;
   e_prev = e;
-  if (e_rate > E_RATE_MAX) e_rate = E_RATE_MAX;
-  if (e_rate > 0.0f) v /= 1.0f + K_RATE * e_rate;
+  if (e_rate > E_RATE_MAX)
+    e_rate = E_RATE_MAX;
+  if (e_rate > 0.0f)
+    w_target /= 1.0f + K_RATE * e_rate;
 
-  float dv = ((v > v_prev) ? A_ACC : A_DEC) * TS;   /* fast brake, gentle accel */
-  if (v > v_prev + dv) v = v_prev + dv;
-  if (v < v_prev - dv) v = v_prev - dv;
+  /* rate limit: fast brake, gentle accel (per-sample change <= dw_max) */
+  float dw_max = ((w_target > w_prev) ? A_ACC : A_DEC) * TS;
+  float w_low = w_prev - dw_max;
+  float w_high = w_prev + dw_max;
+  if (w_target < w_low)
+    w_target = w_low;
+  if (w_target > w_high)
+    w_target = w_high;
 
   /* reuse the keypad's minimum cruise rather than a new floor */
-  float v_floor = W_CRUISE_MIN * WHEELS_RADIUS;
-  if (v < v_floor) v = v_floor;
+  if (w_target < W_CRUISE_MIN)
+    w_target = W_CRUISE_MIN;
 
-  v_prev = v;
-  return v / WHEELS_RADIUS;
+  /* store the state and return the speed reference [rad/s] */
+  w_prev = w_target;
+  return w_target;
 }
 
 /* external interrupt callback on PF4: reads row/col from SX1509 via I2C
@@ -307,10 +339,8 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
   char key = 0;            // pressed button on the keypad
 
   if (GPIO_Pin == GPIO_EXTI4_KPAD_IRQ_Pin) {
-    HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR2 << 1, REG_KEY_DATA_1, 1,
-                     &data_col, 1, 10);
-    HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR2 << 1, REG_KEY_DATA_2, 1,
-                     &data_row, 1, 10);
+    HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR2 << 1, REG_KEY_DATA_1, 1, &data_col, 1, 10);
+    HAL_I2C_Mem_Read(&hi2c1, SX1509_I2C_ADDR2 << 1, REG_KEY_DATA_2, 1, &data_row, 1, 10);
 
     uint8_t row_bits = (data_col & 0b00001111);
     uint8_t col_bits = (data_row & 0b00001111) << 4;
@@ -417,7 +447,7 @@ static int32_t enc_delta(TIM_HandleTypeDef* htim, uint32_t* previous_count) {
 static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage) {
   float duty = voltage / (float)VBATT; /* signed duty cycle */
 
-  // safety check
+  /* safety check */
   if (duty > DUTY_MAX)
     duty = DUTY_MAX;
   if (duty < -DUTY_MAX)
@@ -448,7 +478,7 @@ static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage) 
     __HAL_TIM_SET_COMPARE(&htim8, ch_in2, forward_input_ticks);
   }
 
-  return duty * (float)VBATT; // return the voltage correspondant to the duty cycle
+  return duty * (float)VBATT; /* return the voltage correspondant to the duty cycle */
 }
 
 /* line sensor reader function
@@ -477,24 +507,21 @@ static float compute_yaw_error(uint8_t line_measurement) {
   float e_sl = 0.0f;
   uint8_t counter = 0;
 
-  /* compute e_sl*/
+  /* compute e_sl */
   for (uint8_t n = 0; n < 8; n++) {
-    if ((line_measurement >> n) & 1U) {       // the n-th bit in line_measurement == 1
-      e_sl += LINE_SENSOR_WEIGHTS[n] * 0.004; // add the weight related to the n-th bit
+    if ((line_measurement >> n) & 1U) {            /* the n-th bit in line_measurement == 1 */
+      e_sl += LINE_SENSOR_WEIGHTS[n] * HALF_PITCH; /* add the weight related to the n-th bit */
       counter++;
     }
   }
   if (counter > 0) {
-    e_sl /= counter; // normalize e_sl
+    e_sl /= counter; /* normalize e_sl */
   } else {
-    return 0.0f; // avoid 0/0 division, fallback value
+    return 0.0f; /* avoid 0/0 division, fallback value */
   }
 
-  /*
-   * un-approximated version
-   * float yaw_error = atanf(e_sl/ 0.085);
-   */
-  float yaw_error = e_sl / 0.085; // approximated version
+  /* un-approximated version: float yaw_error = atanf(e_sl/ H); */
+  float yaw_error = e_sl / WHEELS_DISTANCE_FROM_CENTER; /* approximated version */
 
   return yaw_error;
 }
@@ -513,8 +540,9 @@ static void set_target_speeds(float target_yaw, float w_target) {
    * since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius
    */
   if (w_target != 0) {
-    w_target_1 = clamp_speed(w_target + (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
-    w_target_2 = clamp_speed(w_target - (target_yaw * WHEELS_DISTANCE / 2.0f) / WHEELS_RADIUS);
+    float w_turn_offset = (target_yaw * HALF_WHEELS_DISTANCE) / WHEELS_RADIUS;
+    w_target_1 = clamp_speed(w_target + w_turn_offset);
+    w_target_2 = clamp_speed(w_target - w_turn_offset);
 
     /* keep the inner wheel rolling: with DRIVE_MODE == MODE_BRAKE a reference
      * clamped to 0 brakes that wheel and makes the TBot jerk in corners, so floor
@@ -589,8 +617,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
 
   /* speed ctrl routine */
   if (htim->Instance == TIM6) {
-    static float w1_ref = 0.0f;
-    static float w2_ref = 0.0f;
+    static float w1_ref = W_ZERO;
+    static float w2_ref = W_ZERO;
     static float yaw_error = 0.0f;
     static float target_yaw = 0.0f;
     static uint16_t line_fail = 0;
@@ -611,11 +639,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       float adapted_w_target = adapt_speed(yaw_error, line_measured, w_target_global);
       set_target_speeds(target_yaw, adapted_w_target); /* update target speeds of individual wheels */
 
-      if ((w_target_global != 0.0f && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
-          (w_target_global != 0.0f && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
-        if (++line_fail >= LINE_FAIL_MAX) {                  /* 0.5 s without a valid sample */
-          stop_motors();                                     /* fault stop: same path as keypad 'D' */
-          line_fail = LINE_FAIL_MAX;                         /* saturate: avoids uint16_t overflow */
+      if ((w_target_global != W_ZERO && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
+          (w_target_global != W_ZERO && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
+        if (++line_fail >= LINE_FAIL_MAX) {                    /* 0.5 s without a valid sample */
+          stop_motors();                                       /* fault stop: same path as keypad 'D' */
+          line_fail = LINE_FAIL_MAX;                           /* saturate: avoids uint16_t overflow */
         }
       } else {
         line_fail = 0;
@@ -631,8 +659,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
         logging_active = false;
       }
 
-      w1_ref = 0.0f;
-      w2_ref = 0.0f;
+      w1_ref = W_ZERO;
+      w2_ref = W_ZERO;
       line_fail = 0;
     }
 
