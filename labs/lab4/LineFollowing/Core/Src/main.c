@@ -55,7 +55,7 @@
 
 #define VBATT 7.4f                        /* PSU max voltage */
 #define ENC_PPR 3840.0f                   /* encoder counts per wheel revolution (x4 decoding, gearbox included) */
-#define U_MAX 6.6f                        /* max voltage desired */
+#define U_MAX 6.66f                       /* max voltage desired */
 #define DUTY_MAX ((float)(U_MAX / VBATT)) /* max duty cycle = 6.66V / 7.4V = 0.9 */
 
 #define MODE_COAST 0 /* Forward/Coast (fast decay) */
