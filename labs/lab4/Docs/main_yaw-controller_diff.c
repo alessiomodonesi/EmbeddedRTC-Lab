@@ -459,6 +459,7 @@ static float yaw_controller(float yaw_error) {
   return P;
 }
 
+/* set the target speed of the TBot based on the target yaw. it implements a software differential */
 static void set_target_speeds(float target_yaw) {
   if (w_target_global == 0.0f)
     return;

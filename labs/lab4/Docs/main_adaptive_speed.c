@@ -69,11 +69,11 @@
 #define LINE_FOLLOW_REQUIRES_LOGGER 1
 
 /*adaptive speed parameters*/
-#define K_CORNER   4.0f
-#define K_RATE     0.05f
+#define K_CORNER 4.0f
+#define K_RATE 0.05f
 #define E_RATE_MAX 5.0f
-#define A_ACC      1.2f
-#define A_DEC      5.0f
+#define A_ACC 1.2f
+#define A_DEC 5.0f
 
 /* H-bridge inputs on TIM8 and motor orientation */
 #define M1_IN1_CH TIM_CHANNEL_1 /* motor 1, encoder TIM3 */
@@ -260,43 +260,6 @@ static void updateSpeedReference(char key) {
     is_typing = true;
     break;
   }
-}
-
-static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
-  static float v_prev = 0.0f, e_prev = 0.0f;
-  static bool first = true;
-
-  if (reset_adapt) { v_prev = 0.0f; e_prev = 0.0f; first = true; reset_adapt = false; }
-
-  if (w_cmd <= 0.0f) { v_prev = 0.0f; e_prev = 0.0f; first = true; return 0.0f; }
-
-  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
-  float v_cmd = w_cmd * WHEELS_RADIUS;
-
-  if (line_bits == 0) {                     /* blind: hold, never accelerate */
-    if (v_prev > v_cmd) v_prev = v_cmd;
-    return v_prev / WHEELS_RADIUS;
-  }
-
-  float e = fabsf(yaw_error);
-  float v = v_cmd / (1.0f + K_CORNER * e);
-
-  float e_rate = first ? 0.0f : (e - e_prev) / TS;
-  first = false;
-  e_prev = e;
-  if (e_rate > E_RATE_MAX) e_rate = E_RATE_MAX;
-  if (e_rate > 0.0f) v /= 1.0f + K_RATE * e_rate;
-
-  float dv = ((v > v_prev) ? A_ACC : A_DEC) * TS;   /* fast brake, gentle accel */
-  if (v > v_prev + dv) v = v_prev + dv;
-  if (v < v_prev - dv) v = v_prev - dv;
-
-  /* reuse the keypad's minimum cruise rather than a new floor */
-  float v_floor = W_CRUISE_MIN * WHEELS_RADIUS;
-  if (v < v_floor) v = v_floor;
-
-  v_prev = v;
-  return v / WHEELS_RADIUS;
 }
 
 /* external interrupt callback on PF4: reads row/col from SX1509 via I2C
@@ -505,6 +468,61 @@ static float yaw_controller(float yaw_error) {
   return P;
 }
 
+/* output: wheel speed reference [rad/s] */
+static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
+  static float v_prev = 0.0f, e_prev = 0.0f;
+  static bool first = true;
+
+  if (reset_adapt) {
+    v_prev = 0.0f;
+    e_prev = 0.0f;
+    first = true;
+    reset_adapt = false;
+  }
+
+  if (w_cmd <= 0.0f) {
+    v_prev = 0.0f;
+    e_prev = 0.0f;
+    first = true;
+    return 0.0f;
+  }
+
+  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
+  float v_cmd = w_cmd * WHEELS_RADIUS;
+
+  if (line_bits == 0) { /* blind: hold, never accelerate */
+    if (v_prev > v_cmd)
+      v_prev = v_cmd;
+    return v_prev / WHEELS_RADIUS;
+  }
+
+  float e = fabsf(yaw_error);
+  float v = v_cmd / (1.0f + K_CORNER * e);
+
+  float e_rate = first ? 0.0f : (e - e_prev) / TS;
+  first = false;
+  e_prev = e;
+  if (e_rate > E_RATE_MAX)
+    e_rate = E_RATE_MAX;
+  if (e_rate > 0.0f)
+    v /= 1.0f + K_RATE * e_rate;
+
+  float dv = ((v > v_prev) ? A_ACC : A_DEC) * TS; /* fast brake, gentle accel */
+  if (v > v_prev + dv)
+    v = v_prev + dv;
+  if (v < v_prev - dv)
+    v = v_prev - dv;
+
+  /* reuse the keypad's minimum cruise rather than a new floor */
+  float v_floor = W_CRUISE_MIN * WHEELS_RADIUS;
+  if (v < v_floor)
+    v = v_floor;
+
+  v_prev = v;
+  return v / WHEELS_RADIUS;
+}
+
+/* set the target speed of the TBot based on the target yaw. */
 static void set_target_speeds(float target_yaw, float w_target) {
   /* w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
    * since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius

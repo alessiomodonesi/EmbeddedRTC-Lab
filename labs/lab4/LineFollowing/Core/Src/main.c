@@ -92,7 +92,7 @@
 #define E_RATE_MAX 5.0f
 #define A_ACC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
 #define A_DEC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
-#define E_DEADBAND 0.06f /* ≈ H * 0.06 ≈ 5 mm, slightly more than one sensor pitch */
+#define E_DEADBAND 0.06f             /* ≈ H * 0.06 ≈ 5 mm, slightly more than one sensor pitch */
 
 /* weight of every bit of the line sensor, used to compute the yaw_error.
  * since (N - 1) = 3.5, P = 0.008m and
@@ -468,8 +468,7 @@ static float yaw_controller(float yaw_error) {
   return P;
 }
 
-
-/* Output: wheel speed reference [rad/s] */
+/* output: wheel speed reference [rad/s] */
 static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
   static float w_prev = W_ZERO, e_prev = 0.0f;
   static bool is_first = true;
@@ -500,10 +499,10 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
 
   /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
   float e = fabsf(yaw_error);
-  if (e < E_DEADBAND){
+  if (e < E_DEADBAND) {
     e = 0.0f;
   }
-  
+
   float w_target = w_cmd / (1.0f + K_CORNER * e);
 
   /* anticipation: extra slowdown only while the error is growing => when entering a curve */
@@ -531,7 +530,7 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
   return w_target;
 }
 
-
+/* set the target speed of the TBot based on the target yaw. it implements a software differential */
 static void set_target_speeds(float target_yaw, float w_target, bool differential) {
   if (w_target == W_ZERO)
     return; /* nothing to steer */

@@ -459,6 +459,7 @@ static float yaw_controller(float yaw_error) {
   return P;
 }
 
+/* set the target speed of the TBot based on the target yaw. */
 static void set_target_speeds(float target_yaw) {
   /* w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
    * since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius
