@@ -546,9 +546,9 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
 
   /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
   float e = fabsf(yaw_error);
-  if (e < E_DEADBAND) {
+  /*if (e < E_DEADBAND) {
     e = 0.0f;
-  }
+  }*/
 
   float w_target = w_cmd / (1.0f + K_CORNER * e);
 

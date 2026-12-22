@@ -48,9 +48,9 @@
 /* start tuning */
 #define W_ZERO 0.0f       /* stop speed */
 #define W_MAX 14.0f       /* top wheel speed [rad/s] */
-#define W_CRUISE_MIN 7.0f /* minimum reference accepted from the keypad */
+#define W_CRUISE_MIN 8.0f /* minimum reference accepted from the keypad */
 #define W_WHEEL_MIN 2.0f  /* inner-wheel floor while following (<= W_CRUISE_MIN) */
-#define KP_YAW 14.0f      /* yaw P gain */
+#define KP_YAW 13.4f      /* yaw P gain */
 /* end tuning */
 
 #define VBATT 7.4f                        /* PSU max voltage */
@@ -87,12 +87,12 @@
 #define LINE_FAIL_MAX ((uint16_t)(LINE_FAIL_TIMEOUT / TS))
 
 /* adaptive speed parameters */
-#define K_CORNER 4.0f
-#define K_RATE 0.05f
+#define K_CORNER 2.5f
+#define K_RATE 0.03f
 #define E_RATE_MAX 5.0f
-#define A_ACC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
-#define A_DEC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
-#define E_DEADBAND 0.06f             /* ≈ H * 0.06 ≈ 5 mm, slightly more than one sensor pitch */
+#define A_ACC (1.3f / WHEELS_RADIUS) /* [rad/s^2] */
+#define A_DEC (1.3f / WHEELS_RADIUS) /* [rad/s^2] */
+// #define E_DEADBAND 0.06f          /* ≈ H * 0.06 ≈ 5 mm, slightly more than one sensor pitch */
 
 /* weight of every bit of the line sensor, used to compute the yaw_error.
  * since (N - 1) = 3.5, P = 0.008m and
@@ -499,9 +499,11 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
 
   /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
   float e = fabsf(yaw_error);
-  if (e < E_DEADBAND) {
+
+  // makes the bot go straight in sharp curves: DON'T USE (for report consideration only)
+  /*if (e < E_DEADBAND) {
     e = 0.0f;
-  }
+  }*/
 
   float w_target = w_cmd / (1.0f + K_CORNER * e);
 
@@ -649,7 +651,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
 
     /* line sensor reading */
     uint8_t line_measured = line_read(&line_ok);
-
+    line_measured &= (uint8_t)((line_measured << 1) | (line_measured >> 1));
     bool control_active = logger.tx_enable || !LINE_FOLLOW_REQUIRES_LOGGER;
 
     if (control_active) {
@@ -659,7 +661,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       yaw_error = compute_yaw_error(line_measured);
       target_yaw = yaw_controller(yaw_error);
       float adapted_w_target = adapt_speed(yaw_error, line_measured, w_target_global);
-      set_target_speeds(target_yaw, adapted_w_target, false); /* update target speeds of individual wheels */
+      set_target_speeds(target_yaw, adapted_w_target, true); /* update target speeds of individual wheels */
 
       if ((w_target_global != W_ZERO && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
           (w_target_global != W_ZERO && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
