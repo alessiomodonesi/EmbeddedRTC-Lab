@@ -90,8 +90,9 @@
 #define K_CORNER 4.0f
 #define K_RATE 0.05f
 #define E_RATE_MAX 5.0f
-#define A_ACC (1.2f / WHEELS_RADIUS) /* [rad/s^2] */
+#define A_ACC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
 #define A_DEC (3.0f / WHEELS_RADIUS) /* [rad/s^2] */
+#define E_DEADBAND 0.06f /* ≈ H * 0.06 ≈ 5 mm, slightly more than one sensor pitch */
 
 /* weight of every bit of the line sensor, used to compute the yaw_error.
  * since (N - 1) = 3.5, P = 0.008m and
@@ -297,6 +298,10 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
 
   /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
   float e = fabsf(yaw_error);
+  if (e < E_DEADBAND){
+    e = 0.0f;
+  }
+  
   float w_target = w_cmd / (1.0f + K_CORNER * e);
 
   /* anticipation: extra slowdown only while the error is growing => when entering a curve */
