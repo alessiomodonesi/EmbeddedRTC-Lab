@@ -158,6 +158,11 @@ const osThreadAttr_t commTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
+/* Definitions for binarySemSync */
+osSemaphoreId_t binarySemSyncHandle;
+const osSemaphoreAttr_t binarySemSync_attributes = {
+  .name = "binarySemSync"
+};
 /* USER CODE BEGIN PV */
 struct ertc_dlog logger;
 volatile bool reset_PI1 = true;
@@ -179,6 +184,11 @@ static int32_t typed_val = 0;  // digits typed so far
 static int8_t typed_sign = 1;  // sign typed so far
 static bool is_typing = false; // true while entering a new speed (sign or digits)
 volatile bool reset_adapt = true;
+
+/* line sensor sample: written by lineTask, read by controlTask after
+ * binarySemSync has been released (so the read always follows the write) */
+volatile uint8_t line_measured = 0;
+volatile bool line_ok = false;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -449,10 +459,10 @@ static float motor_set_voltage(uint32_t ch_in1, uint32_t ch_in2, float voltage) 
   return duty * (float)VBATT; /* return the voltage correspondant to the duty cycle */
 }
 
-/* line sensor reader function
- * TIM6 (priority 1) preempts the keypad EXTI (priority 2).
- * both use hi2c1, so a line read can return HAL_BUSY while
- * a key transfer is running and then returns stale data.*/
+/* line sensor reader function (called by lineTask)
+ * the keypad EXTI ISR also uses hi2c1 and can preempt lineTask, so one of
+ * the two transfers can fail with HAL_BUSY: in that case the last valid
+ * sample is returned and *ok is false. */
 static uint8_t line_read(bool* ok) {
   static uint8_t last = 0;
   uint8_t now;
@@ -666,91 +676,6 @@ float PI2(float error) {
   return voltage;
 }
 
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
-  static int kLed = 0;
-
-  /* speed ctrl routine */
-  if (htim->Instance == TIM6) {
-    static float w1_ref = W_ZERO;
-    static float w2_ref = W_ZERO;
-    static float yaw_error = 0.0f;
-    static float target_yaw = 0.0f;
-    static uint16_t line_fail = 0;
-    static bool logging_active = false;
-    bool line_ok;
-
-    /* line sensor reading */
-    uint8_t line_measured = line_read(&line_ok);
-
-    bool control_active = logger.tx_enable || !LINE_FOLLOW_REQUIRES_LOGGER;
-
-    if (control_active) {
-      logging_active = true;
-
-      /* line following logic*/
-      yaw_error = compute_yaw_error(line_measured);
-      target_yaw = yaw_controller(yaw_error);
-      float adapted_w_target = adapt_speed(yaw_error, line_measured, w_target_global);
-      set_target_speeds(target_yaw, adapted_w_target, false); /* update target speeds of individual wheels */
-
-      if ((w_target_global != W_ZERO && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
-          (w_target_global != W_ZERO && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
-        if (++line_fail >= LINE_FAIL_MAX) {                    /* 0.5 s without a valid sample */
-          stop_motors();                                       /* fault stop: same path as keypad 'D' */
-          line_fail = LINE_FAIL_MAX;                           /* saturate: avoids uint16_t overflow */
-        }
-      } else {
-        line_fail = 0;
-      }
-
-      w1_ref = w_target_1;
-      w2_ref = w_target_2;
-
-    } else {
-      /* stop once on the logging -> idle edge */
-      if (logging_active) {
-        stop_motors();
-        logging_active = false;
-      }
-
-      w1_ref = W_ZERO;
-      w2_ref = W_ZERO;
-      line_fail = 0;
-    }
-
-    /* PI controller implentation */
-    float w1_measured = counts_to_rads(enc_delta(&htim3, &TIM3_previous_count));
-    float w2_measured = counts_to_rads(enc_delta(&htim4, &TIM4_previous_count));
-
-    /* computing the speed error */
-    float w1_diff = w1_ref - w1_measured;
-    float w2_diff = w2_ref - w2_measured;
-
-    /* take the voltage reference from the PI, one for every motors */
-    float v1_ref = PI1(w1_diff);
-    float v2_ref = PI2(w2_diff);
-
-    /* set the voltages */
-    float u1 = motor_set_voltage(M1_IN1_CH, M1_IN2_CH, v1_ref);
-    float u2 = motor_set_voltage(M2_IN1_CH, M2_IN2_CH, v2_ref);
-
-    data.w1 = w1_measured;
-    data.w2 = w2_measured;
-    data.u1 = u1;
-    data.u2 = u2;
-    data.w1_target = w1_ref;
-    data.w2_target = w2_ref;
-    data.yaw_error = yaw_error;
-
-    ertc_dlog_send(&logger, &data, sizeof(data));
-
-    // indicate that the program is running
-    if (++kLed >= 10) {
-      kLed = 0;
-      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-    }
-  }
-}
 /* USER CODE END 0 */
 
 /**
@@ -839,8 +764,8 @@ int main(void)
   motor_set_voltage(M1_IN1_CH, M1_IN2_CH, 0.0f);
   motor_set_voltage(M2_IN1_CH, M2_IN2_CH, 0.0f);
 
-  /* Start speed ctrl ISR */
-  HAL_TIM_Base_Start_IT(&htim6);
+  /* TIM6 is now the HAL timebase (started by HAL_InitTick): the periodic
+   * work is scheduled by FreeRTOS in controlTask, lineTask and commTask */
 
   /* USER CODE END 2 */
 
@@ -850,6 +775,10 @@ int main(void)
   /* USER CODE BEGIN RTOS_MUTEX */
   /* add mutexes, ... */
   /* USER CODE END RTOS_MUTEX */
+
+  /* Create the semaphores(s) */
+  /* creation of binarySemSync */
+  binarySemSyncHandle = osSemaphoreNew(1, 0, &binarySemSync_attributes);
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
   /* add semaphores, ... */
@@ -895,7 +824,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    ertc_dlog_update(&logger);
+    /* never reached: ertc_dlog_update() now runs in commTask */
   }
   /* USER CODE END 3 */
 }
@@ -1936,10 +1865,93 @@ void StartDefaultTask(void *argument)
 void StartControlTask(void *argument)
 {
   /* USER CODE BEGIN StartControlTask */
+  static int kLed = 0;
+  static float w1_ref = W_ZERO;
+  static float w2_ref = W_ZERO;
+  static float yaw_error = 0.0f;
+  static float target_yaw = 0.0f;
+  static uint16_t line_fail = 0;
+  static bool logging_active = false;
+
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    /* Exercise 2: wait until lineTask has produced a new sample.
+     * the semaphore starts at 0, so without a release this blocks forever
+     * (motors stopped); lineTask releases it every 10 ms, so this
+     * task is paced by lineTask and needs no osDelay/osDelayUntil of its own */
+    osSemaphoreAcquire(binarySemSyncHandle, osWaitForever);
+
+    /* local copy of the sample produced by lineTask */
+    uint8_t line_bits = line_measured;
+    bool line_valid = line_ok;
+
+    bool control_active = logger.tx_enable || !LINE_FOLLOW_REQUIRES_LOGGER;
+
+    if (control_active) {
+      logging_active = true;
+
+      /* line following logic*/
+      yaw_error = compute_yaw_error(line_bits);
+      target_yaw = yaw_controller(yaw_error);
+      float adapted_w_target = adapt_speed(yaw_error, line_bits, w_target_global);
+      set_target_speeds(target_yaw, adapted_w_target, false); /* update target speeds of individual wheels */
+
+      if ((w_target_global != W_ZERO && line_valid == false) || /* (if the Turtlebot is moving AND the sensor is not OK) OR */
+          (w_target_global != W_ZERO && line_bits == 0)) {      /* (if the Turtlebot is moving AND the sensor is blind) */
+        if (++line_fail >= LINE_FAIL_MAX) {                     /* 0.5 s without a valid sample */
+          stop_motors();                                        /* fault stop: same path as keypad 'D' */
+          line_fail = LINE_FAIL_MAX;                            /* saturate: avoids uint16_t overflow */
+        }
+      } else {
+        line_fail = 0;
+      }
+
+      w1_ref = w_target_1;
+      w2_ref = w_target_2;
+
+    } else {
+      /* stop once on the logging -> idle edge */
+      if (logging_active) {
+        stop_motors();
+        logging_active = false;
+      }
+
+      w1_ref = W_ZERO;
+      w2_ref = W_ZERO;
+      line_fail = 0;
+    }
+
+    /* PI controller implentation */
+    float w1_measured = counts_to_rads(enc_delta(&htim3, &TIM3_previous_count));
+    float w2_measured = counts_to_rads(enc_delta(&htim4, &TIM4_previous_count));
+
+    /* computing the speed error */
+    float w1_diff = w1_ref - w1_measured;
+    float w2_diff = w2_ref - w2_measured;
+
+    /* take the voltage reference from the PI, one for every motors */
+    float v1_ref = PI1(w1_diff);
+    float v2_ref = PI2(w2_diff);
+
+    /* set the voltages */
+    float u1 = motor_set_voltage(M1_IN1_CH, M1_IN2_CH, v1_ref);
+    float u2 = motor_set_voltage(M2_IN1_CH, M2_IN2_CH, v2_ref);
+
+    /* prepare data packet (sent by commTask) */
+    data.w1 = w1_measured;
+    data.w2 = w2_measured;
+    data.u1 = u1;
+    data.u2 = u2;
+    data.w1_target = w1_ref;
+    data.w2_target = w2_ref;
+    data.yaw_error = yaw_error;
+
+    // indicate that the program is running
+    if (++kLed >= 10) {
+      kLed = 0;
+      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+    }
   }
   /* USER CODE END StartControlTask */
 }
@@ -1957,7 +1969,16 @@ void StartLineTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    bool ok;
+    uint8_t bits = line_read(&ok);
+
+    line_measured = bits;
+    line_ok = ok;
+
+    /* Exercise 2: a new sample is available -> wake up controlTask */
+    osSemaphoreRelease(binarySemSyncHandle);
+
+    osDelayUntil(osKernelGetTickCount() + 10);
   }
   /* USER CODE END StartLineTask */
 }
@@ -1975,7 +1996,10 @@ void StartCommTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    ertc_dlog_update(&logger);
+    ertc_dlog_send(&logger, &data, sizeof(data));
+
+    osDelayUntil(osKernelGetTickCount() + 10);
   }
   /* USER CODE END StartCommTask */
 }
