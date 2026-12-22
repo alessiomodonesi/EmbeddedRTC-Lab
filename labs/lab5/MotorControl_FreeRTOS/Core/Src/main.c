@@ -158,6 +158,11 @@ const osThreadAttr_t commTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
+/* Definitions for DataMutex */
+osMutexId_t DataMutexHandle;
+const osMutexAttr_t DataMutex_attributes = {
+  .name = "DataMutex"
+};
 /* Definitions for binarySemSync */
 osSemaphoreId_t binarySemSyncHandle;
 const osSemaphoreAttr_t binarySemSync_attributes = {
@@ -771,6 +776,10 @@ int main(void)
 
   /* Init scheduler */
   osKernelInitialize();
+
+  /* Create the mutex(es) */
+  /* creation of DataMutex */
+  DataMutexHandle = osMutexNew(&DataMutex_attributes);
 
   /* USER CODE BEGIN RTOS_MUTEX */
   /* add mutexes, ... */
@@ -1939,6 +1948,8 @@ void StartControlTask(void *argument)
     float u2 = motor_set_voltage(M2_IN1_CH, M2_IN2_CH, v2_ref);
 
     /* prepare data packet (sent by commTask) */
+    osMutexAcquire(DataMutexHandle, osWaitForever);
+    /* Enter Critical section */
     data.w1 = w1_measured;
     data.w2 = w2_measured;
     data.u1 = u1;
@@ -1946,6 +1957,8 @@ void StartControlTask(void *argument)
     data.w1_target = w1_ref;
     data.w2_target = w2_ref;
     data.yaw_error = yaw_error;
+    /* Exit Critical section */
+    osMutexRelease(DataMutexHandle);
 
     // indicate that the program is running
     if (++kLed >= 10) {
@@ -1997,7 +2010,12 @@ void StartCommTask(void *argument)
   for(;;)
   {
     ertc_dlog_update(&logger);
+
+    osMutexAcquire(DataMutexHandle, osWaitForever);
+    /* Enter Critical section */
     ertc_dlog_send(&logger, &data, sizeof(data));
+    /* Exit Critical section */
+    osMutexRelease(DataMutexHandle);
 
     osDelayUntil(osKernelGetTickCount() + 10);
   }
