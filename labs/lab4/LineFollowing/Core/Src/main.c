@@ -267,68 +267,6 @@ static void updateSpeedReference(char key) {
   }
 }
 
-/* Output: wheel speed reference [rad/s] */
-static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
-  static float w_prev = W_ZERO, e_prev = 0.0f;
-  static bool is_first = true;
-
-  /* reset of the adaptive state */
-  if (reset_adapt) {
-    w_prev = W_ZERO;
-    e_prev = 0.0f;
-    is_first = true;
-    reset_adapt = false;
-  }
-
-  /* stopped: clear the state and stay at 0 */
-  if (w_cmd <= W_ZERO) {
-    w_prev = W_ZERO;
-    e_prev = 0.0f;
-    is_first = true;
-    return W_ZERO;
-  }
-
-  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
-
-  /* blind: hold, never accelerate */
-  if (line_bits == 0) {
-    w_prev = fminf(w_prev, w_cmd); /* in this way it can receive lower speed input even in the blind state */
-    return w_prev;
-  }
-
-  /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
-  float e = fabsf(yaw_error);
-  if (e < E_DEADBAND){
-    e = 0.0f;
-  }
-  
-  float w_target = w_cmd / (1.0f + K_CORNER * e);
-
-  /* anticipation: extra slowdown only while the error is growing => when entering a curve */
-  float e_rate = is_first ? 0.0f : (e - e_prev) / TS;
-  is_first = false;
-  e_prev = e;
-  e_rate = fminf(e_rate, E_RATE_MAX);
-  if (e_rate > 0.0f)
-    w_target /= 1.0f + K_RATE * e_rate;
-
-  /* rate limit: fast brake, gentle accel (per-sample change <= dw_max) */
-  float dw_max = ((w_target > w_prev) ? A_ACC : A_DEC) * TS;
-  float w_low = w_prev - dw_max;
-  float w_high = w_prev + dw_max;
-  if (w_target < w_low)
-    w_target = w_low;
-  if (w_target > w_high)
-    w_target = w_high;
-
-  /* reuse the keypad's minimum cruise rather than a new floor */
-  w_target = fmaxf(w_target, W_CRUISE_MIN);
-
-  /* store the state and return the speed reference [rad/s] */
-  w_prev = w_target;
-  return w_target;
-}
-
 /* external interrupt callback on PF4: reads row/col from SX1509 via I2C
  * and decodes the pressed key (literally copy-paste from lab1) */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
@@ -529,6 +467,70 @@ static float yaw_controller(float yaw_error) {
   float P = KP_YAW * yaw_error;
   return P;
 }
+
+
+/* Output: wheel speed reference [rad/s] */
+static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
+  static float w_prev = W_ZERO, e_prev = 0.0f;
+  static bool is_first = true;
+
+  /* reset of the adaptive state */
+  if (reset_adapt) {
+    w_prev = W_ZERO;
+    e_prev = 0.0f;
+    is_first = true;
+    reset_adapt = false;
+  }
+
+  /* stopped: clear the state and stay at 0 */
+  if (w_cmd <= W_ZERO) {
+    w_prev = W_ZERO;
+    e_prev = 0.0f;
+    is_first = true;
+    return W_ZERO;
+  }
+
+  /* w_cmd is already clamped to [W_CRUISE_MIN, W_MAX] by the keypad path */
+
+  /* blind: hold, never accelerate */
+  if (line_bits == 0) {
+    w_prev = fminf(w_prev, w_cmd); /* in this way it can receive lower speed input even in the blind state */
+    return w_prev;
+  }
+
+  /* corner slowdown: w = w_cmd / (1 + K_CORNER * |yaw_error|) */
+  float e = fabsf(yaw_error);
+  if (e < E_DEADBAND){
+    e = 0.0f;
+  }
+  
+  float w_target = w_cmd / (1.0f + K_CORNER * e);
+
+  /* anticipation: extra slowdown only while the error is growing => when entering a curve */
+  float e_rate = is_first ? 0.0f : (e - e_prev) / TS;
+  is_first = false;
+  e_prev = e;
+  e_rate = fminf(e_rate, E_RATE_MAX);
+  if (e_rate > 0.0f)
+    w_target /= 1.0f + K_RATE * e_rate;
+
+  /* rate limit: fast brake, gentle accel (per-sample change <= dw_max) */
+  float dw_max = ((w_target > w_prev) ? A_ACC : A_DEC) * TS;
+  float w_low = w_prev - dw_max;
+  float w_high = w_prev + dw_max;
+  if (w_target < w_low)
+    w_target = w_low;
+  if (w_target > w_high)
+    w_target = w_high;
+
+  /* reuse the keypad's minimum cruise rather than a new floor */
+  w_target = fmaxf(w_target, W_CRUISE_MIN);
+
+  /* store the state and return the speed reference [rad/s] */
+  w_prev = w_target;
+  return w_target;
+}
+
 
 static void set_target_speeds(float target_yaw, float w_target, bool differential) {
   if (w_target == W_ZERO)
