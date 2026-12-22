@@ -229,7 +229,7 @@ static void updateSpeedReference(char key) {
     break;
 
   case '*': /* if you are not typing, set the sign to '-', otherwise reset the input */
-    if (!is_typing) {
+    if (is_typing == false) {
       typed_sign = -1;
       is_typing = true;
     } else {
@@ -240,18 +240,14 @@ static void updateSpeedReference(char key) {
     break;
 
   case '#': /* confirm the entered value */
-    if (!is_typing)
+    if (is_typing == false)
       return;
 
     float new_ref = (float)(typed_sign * typed_val);
     if (new_ref <= W_ZERO) {
       stop_motors();
     } else {
-      new_ref = clamp_speed(new_ref);
-
-      if (new_ref < W_CRUISE_MIN) /* minimum cruise speed when armed */
-        new_ref = W_CRUISE_MIN;
-
+      new_ref = fmaxf(clamp_speed(new_ref), W_CRUISE_MIN); /* minimum cruise speed when armed */
       w_target_1 = w_target_2 = w_target_global = new_ref;
     }
 
@@ -295,8 +291,7 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
 
   /* blind: hold, never accelerate */
   if (line_bits == 0) {
-    if (w_prev > w_cmd) /* in this way it can receive lower speed input in the blind state */
-      w_prev = w_cmd;
+    w_prev = fminf(w_prev, w_cmd); /* in this way it can receive lower speed input even in the blind state */
     return w_prev;
   }
 
@@ -308,8 +303,7 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
   float e_rate = is_first ? 0.0f : (e - e_prev) / TS;
   is_first = false;
   e_prev = e;
-  if (e_rate > E_RATE_MAX)
-    e_rate = E_RATE_MAX;
+  e_rate = fminf(e_rate, E_RATE_MAX);
   if (e_rate > 0.0f)
     w_target /= 1.0f + K_RATE * e_rate;
 
@@ -323,8 +317,7 @@ static float adapt_speed(float yaw_error, uint8_t line_bits, float w_cmd) {
     w_target = w_high;
 
   /* reuse the keypad's minimum cruise rather than a new floor */
-  if (w_target < W_CRUISE_MIN)
-    w_target = W_CRUISE_MIN;
+  w_target = fmaxf(w_target, W_CRUISE_MIN);
 
   /* store the state and return the speed reference [rad/s] */
   w_prev = w_target;
@@ -532,25 +525,48 @@ static float yaw_controller(float yaw_error) {
   return P;
 }
 
-static void set_target_speeds(float target_yaw, float w_target) {
+static void set_target_speeds(float target_yaw, float w_target, bool differential) {
+  if (w_target == W_ZERO)
+    return; /* nothing to steer */
+
   /* w_r = V_r / wheel_radius = (V_center_of_mass + yaw * wheel_distance / 2) / wheel_radius
    * since V_r = w_target_global * wheel_radius -> w_r = w_target_global + (yaw * wheel_distance / 2) / wheel_radius
 
    * w_l = V_l / wheel_radius = (V_center_of_mass - yaw * wheel_distance / 2) / wheel_radius
-   * since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius
-   */
-  if (w_target != 0) {
-    float w_turn_offset = (target_yaw * HALF_WHEELS_DISTANCE) / WHEELS_RADIUS;
-    w_target_1 = clamp_speed(w_target + w_turn_offset);
-    w_target_2 = clamp_speed(w_target - w_turn_offset);
+   * since V_l = w_target_global * wheel_radius -> w_l = w_target_global - (yaw * wheel_distance / 2) / wheel_radius */
 
+  /* steering offset requested by the yaw controller [rad/s] */
+  float delta = (target_yaw * HALF_WHEELS_DISTANCE) / WHEELS_RADIUS;
+
+  /* SOFTWARE DIFFERENTIAL
+   * instead of clamping each wheel on its own (which changes the average speed when one
+   * wheel saturates), delta is limited so that both wheels stay inside [W_WHEEL_MIN, W_MAX] */
+  if (differential) {
+    float inner_max = w_target - W_WHEEL_MIN;
+    float outer_max = W_MAX - w_target;
+    /* maximum steering offset that keeps both wheels in range:
+     *  inner_max  ->  how far the slow wheel can drop before reaching W_WHEEL_MIN
+     *  outer_max  ->  how far the fast wheel can rise before reaching W_MAX */
+
+    float delta_max = fminf(inner_max, outer_max); /* take the smaller of the two */
+
+    /* clamp delta symmetrically to [-delta_max, +delta_max], clamping delta rather
+     * than the wheels keeps the average speed exactly equal to w_target even when
+     * the turn is too large */
+    delta = fminf(delta, delta_max);
+    delta = fmaxf(delta, -delta_max);
+  }
+
+  /* both wheels end up in [W_WHEEL_MIN, W_MAX], clamp_speed it's used as a safaty guard */
+  w_target_1 = clamp_speed(w_target + delta);
+  w_target_2 = clamp_speed(w_target - delta);
+
+  if (differential == false) {
     /* keep the inner wheel rolling: with DRIVE_MODE == MODE_BRAKE a reference
      * clamped to 0 brakes that wheel and makes the TBot jerk in corners, so floor
      * the wheel reference to W_WHEEL_MIN (reduces yaw authority on sharp turns). */
-    if (w_target_1 < W_WHEEL_MIN)
-      w_target_1 = W_WHEEL_MIN;
-    if (w_target_2 < W_WHEEL_MIN)
-      w_target_2 = W_WHEEL_MIN;
+    w_target_1 = fmaxf(w_target_1, W_WHEEL_MIN);
+    w_target_2 = fmaxf(w_target_2, W_WHEEL_MIN);
   }
 }
 
@@ -637,7 +653,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim) {
       yaw_error = compute_yaw_error(line_measured);
       target_yaw = yaw_controller(yaw_error);
       float adapted_w_target = adapt_speed(yaw_error, line_measured, w_target_global);
-      set_target_speeds(target_yaw, adapted_w_target); /* update target speeds of individual wheels */
+      set_target_speeds(target_yaw, adapted_w_target, false); /* update target speeds of individual wheels */
 
       if ((w_target_global != W_ZERO && line_ok == false) ||   /* (if the Turtlebot is moving AND the sensor is not OK) OR */
           (w_target_global != W_ZERO && line_measured == 0)) { /* (if the Turtlebot is moving AND the sensor is blind) */
