@@ -33,6 +33,11 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+/* line sensor sample sent from lineTask to controlTask through lineQueue */
+typedef struct {
+  uint8_t bits; /* raw line sensor reading */
+  bool ok;      /* false if the I2C read failed (bits = last valid reading) */
+} line_sample_t;
 
 /* USER CODE END PTD */
 
@@ -158,15 +163,15 @@ const osThreadAttr_t commTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
+/* Definitions for lineQueue */
+osMessageQueueId_t lineQueueHandle;
+const osMessageQueueAttr_t lineQueue_attributes = {
+  .name = "lineQueue"
+};
 /* Definitions for DataMutex */
 osMutexId_t DataMutexHandle;
 const osMutexAttr_t DataMutex_attributes = {
   .name = "DataMutex"
-};
-/* Definitions for binarySemSync */
-osSemaphoreId_t binarySemSyncHandle;
-const osSemaphoreAttr_t binarySemSync_attributes = {
-  .name = "binarySemSync"
 };
 /* USER CODE BEGIN PV */
 struct ertc_dlog logger;
@@ -189,11 +194,6 @@ static int32_t typed_val = 0;  // digits typed so far
 static int8_t typed_sign = 1;  // sign typed so far
 static bool is_typing = false; // true while entering a new speed (sign or digits)
 volatile bool reset_adapt = true;
-
-/* line sensor sample: written by lineTask, read by controlTask after
- * binarySemSync has been released (so the read always follows the write) */
-volatile uint8_t line_measured = 0;
-volatile bool line_ok = false;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -785,10 +785,6 @@ int main(void)
   /* add mutexes, ... */
   /* USER CODE END RTOS_MUTEX */
 
-  /* Create the semaphores(s) */
-  /* creation of binarySemSync */
-  binarySemSyncHandle = osSemaphoreNew(1, 0, &binarySemSync_attributes);
-
   /* USER CODE BEGIN RTOS_SEMAPHORES */
   /* add semaphores, ... */
   /* USER CODE END RTOS_SEMAPHORES */
@@ -796,6 +792,10 @@ int main(void)
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
+
+  /* Create the queue(s) */
+  /* creation of lineQueue */
+  lineQueueHandle = osMessageQueueNew (1, sizeof(line_sample_t), &lineQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
@@ -1885,15 +1885,13 @@ void StartControlTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    /* Exercise 2: wait until lineTask has produced a new sample.
-     * the semaphore starts at 0, so without a release this blocks forever
-     * (motors stopped); lineTask releases it every 10 ms, so this
-     * task is paced by lineTask and needs no osDelay/osDelayUntil of its own */
-    osSemaphoreAcquire(binarySemSyncHandle, osWaitForever);
+    /* Exercise 4: wait for a new sample from lineTask (every 10 ms).
+     * the queue both synchronizes the two tasks and carries the data */
+    line_sample_t sample;
+    osMessageQueueGet(lineQueueHandle, &sample, NULL, osWaitForever);
 
-    /* local copy of the sample produced by lineTask */
-    uint8_t line_bits = line_measured;
-    bool line_valid = line_ok;
+    uint8_t line_bits = sample.bits;
+    bool line_valid = sample.ok;
 
     bool control_active = logger.tx_enable || !LINE_FOLLOW_REQUIRES_LOGGER;
 
@@ -1982,14 +1980,11 @@ void StartLineTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    bool ok;
-    uint8_t bits = line_read(&ok);
+    line_sample_t sample;
+    sample.bits = line_read(&sample.ok);
 
-    line_measured = bits;
-    line_ok = ok;
-
-    /* Exercise 2: a new sample is available -> wake up controlTask */
-    osSemaphoreRelease(binarySemSyncHandle);
+    /* Exercise 4: send the sample to controlTask (no wait if the queue is full) */
+    osMessageQueuePut(lineQueueHandle, &sample, 0, 0);
 
     osDelayUntil(osKernelGetTickCount() + 10);
   }
